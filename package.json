@@ -17,7 +17,7 @@
         "typecheck": "vue-tsc --noEmit",
         "lint": "eslint app/src/**/*.ts"
     },
-    "author": "Your Name",
+    "author": "YanH0m",
     "license": "MIT",
     "dependencies": {
         "axios": "^1.4.0",
