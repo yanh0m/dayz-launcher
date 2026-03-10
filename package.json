@@ -1,0 +1,67 @@
+{
+    "name": "dayz-launcher",
+    "version": "1.0.0",
+    "description": "DayZ 第三方启动器",
+    "main": "app/dist/main/main.js",
+    "scripts": {
+        "build:ts:main": "tsc -p tsconfig.main.json",
+        "build:ts:preload": "tsc -p tsconfig.preload.json",
+        "build:ts": "npm run build:ts:main && npm run build:ts:preload",
+        "build:vite": "vite build",
+        "build": "npm run build:ts && npm run build:vite",
+        "build:electron": "npm run build:ts && npm run build:vite && electron-builder",
+        "build:win": "npm run build:ts && npm run build:vite && electron-builder --win",
+        "start": "chcp 65001 >nul && npm run build:ts && npm run build:vite && electron .",
+        "dev": "chcp 65001 >nul && set NODE_ENV=development && npm run build:ts && npm run build:vite && electron .",
+        "pack": "npm run build:ts && electron-builder --dir",
+        "typecheck": "vue-tsc --noEmit",
+        "lint": "eslint app/src/**/*.ts"
+    },
+    "author": "Your Name",
+    "license": "MIT",
+    "dependencies": {
+        "axios": "^1.4.0",
+        "dotenv": "^17.2.4",
+        "electron-store": "^8.1.0",
+        "gamedig": "^5.3.2",
+        "steamworks.js": "^0.4.0",
+        "vue": "^3.4.21",
+        "winston": "^3.9.0"
+    },
+    "devDependencies": {
+        "@types/electron": "^1.4.38",
+        "@types/node": "^25.1.0",
+        "@vitejs/plugin-vue": "^5.0.4",
+        "electron": "^25.0.0",
+        "electron-builder": "^24.0.0",
+        "typescript": "^5.9.3",
+        "vite": "^5.2.0",
+        "vue-tsc": "^2.0.6"
+    },
+    "build": {
+        "appId": "com.dayz.launcher",
+        "productName": "DayZ Launcher",
+        "directories": {
+            "output": "build"
+        },
+        "files": [
+            "app/dist/**/*",
+            "app/assets/**/*",
+            "package.json",
+            "node_modules/**/*"
+        ],
+        "win": {
+            "target": "dir",
+            "icon": "app/assets/icon.ico"
+        },
+        "asar": true,
+        "mac": {
+            "target": "dmg",
+            "icon": "app/assets/icon.icns"
+        },
+        "linux": {
+            "target": "AppImage",
+            "icon": "app/assets/icon.png"
+        }
+    }
+}

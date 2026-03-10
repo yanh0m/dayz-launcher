@@ -1,0 +1,7 @@
+.env
+/node_modules
+/app/dist
+/.trae
+/.vscode
+/build
+/logs
