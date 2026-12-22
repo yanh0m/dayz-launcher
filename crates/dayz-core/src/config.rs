@@ -217,7 +217,8 @@ impl Config {
         };
         self.favorites.sort_by_key(|addr| addr.to_string());
         self.favorites.dedup();
-        self.history.sort_by(|a, b| b.last_played.cmp(&a.last_played));
+        self.history
+            .sort_by_key(|a| std::cmp::Reverse(a.last_played));
         self.history.truncate(100);
     }
 

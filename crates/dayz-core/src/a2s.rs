@@ -103,10 +103,8 @@ impl SplitAssembler {
         self.parts[number] = Some(packet[12..].to_vec());
         if self.received == self.total {
             let mut out = Vec::new();
-            for part in self.parts.iter() {
-                if let Some(data) = part {
-                    out.extend_from_slice(data);
-                }
+            for data in self.parts.iter().flatten() {
+                out.extend_from_slice(data);
             }
             self.reset();
             return Ok(Some(out));

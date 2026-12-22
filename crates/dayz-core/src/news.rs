@@ -103,7 +103,7 @@ pub fn parse_news(json: &str) -> Result<Vec<NewsItem>> {
                 .to_string(),
         });
     }
-    out.sort_by(|a, b| b.date.cmp(&a.date));
+    out.sort_by_key(|a| std::cmp::Reverse(a.date));
     Ok(out)
 }
 

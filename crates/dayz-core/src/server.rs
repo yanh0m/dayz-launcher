@@ -343,19 +343,14 @@ impl ServerInfo {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SortKey {
+    #[default]
     Players,
     Ping,
     Name,
     Map,
     Mods,
-}
-
-impl Default for SortKey {
-    fn default() -> Self {
-        SortKey::Players
-    }
 }
 
 impl SortKey {
@@ -371,7 +366,7 @@ impl SortKey {
 }
 
 /// Server browser filters. `Default` shows everything.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerFilter {
     pub search: String,
@@ -387,26 +382,6 @@ pub struct ServerFilter {
     pub battleye_only: bool,
     pub official_only: bool,
     pub community_only: bool,
-}
-
-impl Default for ServerFilter {
-    fn default() -> Self {
-        Self {
-            search: String::new(),
-            map: String::new(),
-            max_ping: 0,
-            min_players: 0,
-            hide_full: false,
-            hide_empty: false,
-            hide_password: false,
-            first_person_only: false,
-            hide_modded: false,
-            modded_only: false,
-            battleye_only: false,
-            official_only: false,
-            community_only: false,
-        }
-    }
 }
 
 impl ServerFilter {

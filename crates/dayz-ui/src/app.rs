@@ -195,15 +195,15 @@ impl DayzApp {
         } else if let Some(warning) = warning {
             app.toast_error(warning);
         }
-        app.detect(&ctx);
+        app.detect(ctx);
         app.extra_args_text = app.store.config.flags.extra.clone();
         if app.store.config.news_enabled {
-            app.reload_news(&ctx);
+            app.reload_news(ctx);
         }
         // Warm the community directory in the background: once it lands the
         // mod list and details of every published server need no UDP at all.
         app.dzsa_busy = true;
-        tasks::load_dzsa(&ctx, app.worker.sender(), Duration::from_secs(90));
+        tasks::load_dzsa(ctx, app.worker.sender(), Duration::from_secs(90));
         app
     }
 

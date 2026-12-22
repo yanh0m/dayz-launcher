@@ -358,8 +358,8 @@ fn parse_source(value: &str) -> Result<ServerSource, String> {
 
 fn print_server_table(servers: &[ServerInfo]) {
     println!(
-        "{:<44} {:<22} {:>7} {:>6} {:>4} {}",
-        "Name", "Address", "Players", "Ping", "Mods", "Map"
+        "{:<44} {:<22} {:>7} {:>6} {:>4} Map",
+        "Name", "Address", "Players", "Ping", "Mods"
     );
     for server in servers {
         println!(
@@ -500,8 +500,8 @@ fn cmd_mods_for_server(env: &Env, addr: &str, args: &[String]) -> Result<(), Str
     }
 
     println!(
-        "{:<8} {:<34} {:>9} {:<17} {}",
-        "State", "Name", "Size", "Updated", "Workshop id"
+        "{:<8} {:<34} {:>9} {:<17} Workshop id",
+        "State", "Name", "Size", "Updated"
     );
     for m in &list.mods {
         println!(
@@ -632,8 +632,8 @@ fn cmd_mods(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     println!(
-        "{:<3} {:<40} {:>9} {:<10} {}",
-        "On", "Name", "Size", "Source", "Workshop id"
+        "{:<3} {:<40} {:>9} {:<10} Workshop id",
+        "On", "Name", "Size", "Source"
     );
     for m in &library.mods {
         println!(
