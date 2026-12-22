@@ -1,0 +1,8 @@
+# Build-time configuration for the DayZ launcher workspace.
+# The registry mirror is only used when crates.io itself is unreachable/slow;
+# delete this file if you prefer the default crates.io index.
+[source.crates-io]
+replace-with = "rsproxy-sparse"
+
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"

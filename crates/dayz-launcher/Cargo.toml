@@ -1,0 +1,16 @@
+[package]
+name = "dayz-launcher"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Native DayZ launcher (eframe shell around dayz-ui)"
+
+[[bin]]
+name = "dayz-launcher"
+path = "src/main.rs"
+
+[dependencies]
+dayz-core = { path = "../dayz-core" }
+dayz-ui = { path = "../dayz-ui" }
+eframe = { workspace = true }

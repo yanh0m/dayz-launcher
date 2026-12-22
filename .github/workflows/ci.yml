@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      # Linux runners need these to build the GUI shell (winit / glow / xkbcommon).
+      - name: Linux GUI dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-shape0-dev libxcb-xfixes0-dev
+
+      - name: Use official crates.io index
+        shell: bash
+        run: rm -f .cargo/config.toml
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Tests (core + headless UI + CLI)
+        run: cargo test -p dayz-core -p dayz-ui -p dayz-cli
+
+      - name: Check GUI shell
+        run: cargo check -p dayz-launcher --all-targets
+
+      - name: Clippy
+        run: cargo clippy -p dayz-core -p dayz-ui -p dayz-cli -- -D warnings
+
+  build-windows:
+    name: release build (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Use official crates.io index
+        shell: bash
+        run: rm -f .cargo/config.toml
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p dayz-launcher -p dayz-cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dayz-launcher-windows
+          path: |
+            target/release/dayz-launcher.exe
+            target/release/dayz.exe

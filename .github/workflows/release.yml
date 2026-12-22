@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-x64:
+    name: Windows x64 release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-windows-x64
+
+      # Hosted runners reach crates.io directly; the repo's mirror config
+      # (rsproxy.cn) is meant for users in mainland China and can be slow here.
+      - name: Use official crates.io index
+        shell: bash
+        run: rm -f .cargo/config.toml
+
+      - name: Build (release)
+        run: cargo build --release --locked -p dayz-launcher -p dayz-cli
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "dayz-launcher-windows-x64"
+          New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
+          Copy-Item "target/release/dayz-launcher.exe" "dist/$name/"
+          Copy-Item "target/release/dayz.exe" "dist/$name/"
+          Copy-Item README.md, LICENSE "dist/$name/"
+          Compress-Archive -Path "dist/$name/*" -DestinationPath "dist/$name.zip" -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dayz-launcher-windows-x64
+          path: dist/dayz-launcher-windows-x64.zip
+          if-no-files-found: error
+
+      # Tag pushes publish under that tag; pushes to main publish under
+      # v<workspace version> and refresh the asset if the release already exists.
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $tag = $env:GITHUB_REF.Substring(11)
+          } else {
+            $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+            $tag = "v$version"
+          }
+          $asset = "dist/dayz-launcher-windows-x64.zip"
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag already exists - updating asset"
+            gh release upload $tag $asset --repo $env:GITHUB_REPOSITORY --clobber
+          } else {
+            gh release create $tag $asset --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "DayZ 启动器 $tag" --generate-notes
+          }

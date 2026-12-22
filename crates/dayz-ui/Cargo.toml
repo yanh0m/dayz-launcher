@@ -1,0 +1,11 @@
+[package]
+name = "dayz-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "egui user interface for the DayZ launcher"
+
+[dependencies]
+dayz-core = { path = "../dayz-core" }
+egui = { workspace = true }

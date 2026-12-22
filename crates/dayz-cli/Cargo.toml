@@ -1,0 +1,15 @@
+[package]
+name = "dayz-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Headless companion for the DayZ launcher (detect, query, launch)"
+
+[[bin]]
+name = "dayz"
+path = "src/main.rs"
+
+[dependencies]
+dayz-core = { path = "../dayz-core" }
+serde_json = { workspace = true }
