@@ -568,7 +568,8 @@ Success. Downloaded item 77 to \"/games/steamapps/workshop/content/221100/77\"
     fn finding_respects_configured_path() {
         let dir = std::env::temp_dir().join(format!("dz-steamcmd-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let fake = dir.join("steamcmd");
+        let exe_name = if cfg!(windows) { "steamcmd.exe" } else { "steamcmd" };
+        let fake = dir.join(exe_name);
         fs::write(&fake, "#!/bin/sh\n").unwrap();
         assert_eq!(find_steamcmd(Some(&fake)), Some(fake.clone()));
         // The folder that contains steamcmd is accepted as well.

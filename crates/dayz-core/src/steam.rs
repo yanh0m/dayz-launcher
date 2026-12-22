@@ -487,11 +487,14 @@ mod tests {
 "#,
         )
         .unwrap();
+        // Steam escapes backslashes in its VDF files; on Windows the temp path
+        // needs the same treatment or the parser would eat the separators.
+        let escaped = base.display().to_string().replace('\\', "\\\\");
         fs::write(
             steamapps.join("libraryfolders.vdf"),
             format!(
                 "\"libraryfolders\"\n{{\n    \"0\" {{ \"path\" \"{}\" }}\n    \"1\" {{ \"path\" \"\" }}\n}}\n",
-                base.display()
+                escaped
             ),
         )
         .unwrap();
