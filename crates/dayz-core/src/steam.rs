@@ -9,6 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
+#[cfg(any(not(windows), test))]
 use crate::util;
 use crate::vdf;
 
