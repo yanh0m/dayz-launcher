@@ -135,7 +135,14 @@ pub struct LaunchPlan {
 impl LaunchPlan {
     pub fn build(request: &LaunchRequest) -> Result<Self> {
         let game_args = game_arguments(request);
-        match request.method {
+        // Joining a server always runs the game directly: `steam -applaunch 221100`
+        // hands control to the official launcher, which drops `-connect`/`-port`.
+        let method = if request.server.is_some() {
+            LaunchMethod::Direct
+        } else {
+            request.method
+        };
+        match method {
             LaunchMethod::Steam => {
                 let steam = request.steam_exe.clone().ok_or_else(|| {
                     Error::not_found(
@@ -338,12 +345,12 @@ mod tests {
 
     #[test]
     fn builds_steam_plan() {
-        let plan = LaunchPlan::build(&request()).unwrap();
+        let mut request = request();
+        request.server = None;
+        let plan = LaunchPlan::build(&request).unwrap();
         assert_eq!(plan.program, PathBuf::from(r"C:\Steam\steam.exe"));
         assert_eq!(plan.args[0], "-applaunch");
         assert_eq!(plan.args[1], "221100");
-        assert!(plan.args.contains(&"-connect=203.0.113.10".to_string()));
-        assert!(plan.args.contains(&"-port=2302".to_string()));
         assert!(plan.args.contains(&"-name=Survivor".to_string()));
         assert!(plan
             .args
@@ -387,9 +394,25 @@ mod tests {
     #[test]
     fn requires_steam_executable_for_steam_mode() {
         let mut request = request();
+        request.server = None;
         request.steam_exe = None;
         assert!(LaunchPlan::build(&request).is_err());
         request.method = LaunchMethod::Direct;
         assert!(LaunchPlan::build(&request).is_ok());
+    }
+
+    #[test]
+    fn joining_a_server_always_runs_the_game_directly() {
+        let mut request = request();
+        request.method = LaunchMethod::Steam;
+        let plan = LaunchPlan::build(&request).unwrap();
+        assert_eq!(plan.method, LaunchMethod::Direct);
+        assert_eq!(
+            plan.program,
+            PathBuf::from(r"C:\Games\DayZ").join("DayZ_x64.exe")
+        );
+        assert!(plan.args.contains(&"-connect=203.0.113.10".to_string()));
+        assert!(plan.args.contains(&"-port=2302".to_string()));
+        assert!(!plan.args.iter().any(|a| a == "-applaunch"));
     }
 }

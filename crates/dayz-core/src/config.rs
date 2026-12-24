@@ -79,6 +79,10 @@ pub struct Config {
     pub steamcmd_path: String,
     /// SteamCMD login used for Workshop downloads. Empty = `anonymous`.
     pub steamcmd_login: String,
+    /// SteamCMD password for a named login. DayZ Workshop items normally
+    /// require an account that owns the game, so anonymous downloads often
+    /// fail. Stored in plain text like the Web API key; never shown in logs.
+    pub steamcmd_password: String,
     /// When enabled, selecting a server that misses mods starts a SteamCMD
     /// download automatically (once per server per session). Off by default so
     /// the launcher never writes to the Workshop cache unasked.
@@ -119,6 +123,7 @@ impl Default for Config {
             close_on_launch: false,
             steamcmd_path: String::new(),
             steamcmd_login: String::new(),
+            steamcmd_password: String::new(),
             auto_fetch_mods: false,
             mod_metadata_enabled: true,
             last_server: None,
@@ -208,6 +213,8 @@ impl Config {
             .to_string_lossy()
             .to_string();
         self.steamcmd_login = self.steamcmd_login.trim().to_string();
+        // The password is intentionally not trimmed: leading/trailing spaces
+        // can be part of a real password.
         self.window_width = self.window_width.clamp(900.0, 3840.0);
         self.window_height = self.window_height.clamp(600.0, 2160.0);
         self.ui_scale = if self.ui_scale.is_finite() {
@@ -257,7 +264,9 @@ impl Config {
     pub fn steamcmd(&self, workshop_dir: Option<PathBuf>) -> Result<steamcmd::SteamCmd> {
         let configured = self.steamcmd_configured_path();
         let cmd = steamcmd::SteamCmd::detect(configured.as_deref(), workshop_dir)?;
-        Ok(cmd.with_login(self.steamcmd_login.clone()))
+        Ok(cmd
+            .with_login(self.steamcmd_login.clone())
+            .with_password(self.steamcmd_password.clone()))
     }
 
     pub fn is_favorite(&self, addr: &ServerAddr) -> bool {

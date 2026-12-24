@@ -683,11 +683,19 @@ fn cmd_launch(args: &[String]) -> Result<(), String> {
         .install
         .clone()
         .ok_or("DayZ is not installed (run `dayz detect`)")?;
-    let method = if direct {
+    // Joining a server always starts the game executable directly: Steam's
+    // `-applaunch 221100` opens DayZ's official launcher, which drops the
+    // connection arguments instead of entering the server.
+    let joining = addr.is_some();
+    let method = if direct || joining {
         LaunchMethod::Direct
     } else {
         env.config.config.launch_method
     };
+    let mut flags = env.config.config.flags.clone();
+    if joining && install.battleye_launcher().is_some() {
+        flags.use_battleye = true;
+    }
 
     let mut server = None;
     let mut server_name = String::from("server");
@@ -732,7 +740,7 @@ fn cmd_launch(args: &[String]) -> Result<(), String> {
         install: install.clone(),
         steam_exe: env.steam.as_ref().map(|s| s.steam_executable()),
         method,
-        flags: env.config.config.flags.clone(),
+        flags,
         player_name: env.config.config.player_name.clone(),
         server,
         mod_paths,

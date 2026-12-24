@@ -387,8 +387,9 @@ pub fn parameters(app: &mut DayzApp, _ctx: &egui::Context, ui: &mut egui::Ui) {
             });
             ui.label(
                 egui::RichText::new(
-                    "通过 Steam 启动能保持 BattlEye、Steam 覆盖层与创意工坊记录完整；\
-                     直接运行则调用安装目录里的 DayZ_x64.exe / DayZ_BE.exe。",
+                    "「通过 Steam 启动」用于普通启动，会由 Steam 调起 DayZ；\
+                     加入服务器时始终直接运行安装目录里的 DayZ_BE.exe / DayZ_x64.exe 并附加 \
+                     -connect 参数，避免官方启动器接管后不进入服务器。",
                 )
                 .small()
                 .weak(),
@@ -796,14 +797,49 @@ pub fn settings(app: &mut DayzApp, ctx: &egui::Context, ui: &mut egui::Ui) {
                     );
                     ui.end_row();
 
-                    ui.label("登录方式");
+                    ui.label("SteamCMD 账号");
                     ui.horizontal(|ui| {
-                        ui.add(
+                        let edited = ui.add(
                             egui::TextEdit::singleline(&mut app.store.config.steamcmd_login)
                                 .hint_text("留空 = 匿名登录（anonymous）")
                                 .desired_width(220.0),
                         );
-                        hint(ui, "匿名登录即可下载公开工坊物品。");
+                        if edited.changed() {
+                            app.store.mark_dirty();
+                        }
+                        hint(ui, "DayZ 工坊物品通常要求使用拥有游戏的账号。");
+                    });
+                    ui.end_row();
+
+                    let named_login = {
+                        let name = app.store.config.steamcmd_login.trim();
+                        !name.is_empty() && !name.eq_ignore_ascii_case("anonymous")
+                    };
+                    ui.label("SteamCMD 密码");
+                    ui.horizontal(|ui| {
+                        let edited = ui.add_enabled(
+                            named_login,
+                            egui::TextEdit::singleline(&mut app.store.config.steamcmd_password)
+                                .password(true)
+                                .hint_text("使用账号登录时填写密码")
+                                .desired_width(220.0),
+                        );
+                        if edited.changed() {
+                            app.store.mark_dirty();
+                        }
+                        hint(ui, "密码以明文保存在本机 config.json。");
+                    });
+                    ui.end_row();
+
+                    ui.label("Steam 令牌验证码");
+                    ui.horizontal(|ui| {
+                        ui.add_enabled(
+                            named_login,
+                            egui::TextEdit::singleline(&mut app.steamcmd_guard)
+                                .hint_text("一次性验证码，仅在账号启用 Steam 令牌时需要")
+                                .desired_width(220.0),
+                        );
+                        hint(ui, "不会保存；每次下载完成后自动清空。");
                     });
                     ui.end_row();
 
@@ -840,6 +876,8 @@ pub fn settings(app: &mut DayzApp, ctx: &egui::Context, ui: &mut egui::Ui) {
                  替账号「订阅」需要发行商密钥的 SubscribePublishedFile 接口，第三方程序无法调用。\
                  因此缺失模组改用 Valve 官方 SteamCMD 下载到本机的创意工坊缓存目录，\
                  下载完成后 DayZ 会把它当成已订阅的模组读取。\
+                 DayZ 的工坊物品通常不接受匿名下载：请填写拥有 DayZ 的 Steam 账号、密码，\
+                 启用了 Steam 令牌时再填一次性验证码；下载失败时启动器会备份工坊缓存并逐项重试一次。\
                  Linux 需要先安装 32 位运行库：sudo apt install lib32gcc-s1 libc6:i386。",
             );
             hint(

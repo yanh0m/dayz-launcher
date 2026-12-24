@@ -101,6 +101,19 @@ impl DownloadReport {
             self.results.len() - self.succeeded()
         )
     }
+
+    /// Chinese summary for the window's toast and dialog.
+    pub fn summary_zh(&self) -> String {
+        if self.results.is_empty() {
+            return "没有需要下载的模组".to_string();
+        }
+        format!(
+            "成功 {} 个 / 共 {} 个（失败 {} 个）",
+            self.succeeded(),
+            self.results.len(),
+            self.results.len() - self.succeeded()
+        )
+    }
 }
 
 /// Locate `steamcmd`.
@@ -248,6 +261,10 @@ pub struct SteamCmd {
     pub app_id: u32,
     /// Empty / `anonymous` = anonymous login.
     pub login: String,
+    /// Password for a named login. Never shown in previews or logs.
+    pub password: String,
+    /// One-time Steam Guard code for a named login (optional).
+    pub guard_code: String,
 }
 
 impl SteamCmd {
@@ -257,6 +274,8 @@ impl SteamCmd {
             workshop_dir,
             app_id: WORKSHOP_APP,
             login: String::new(),
+            password: String::new(),
+            guard_code: String::new(),
         }
     }
 
@@ -289,6 +308,24 @@ impl SteamCmd {
         self
     }
 
+    pub fn with_password(mut self, password: impl Into<String>) -> Self {
+        self.password = password.into();
+        self
+    }
+
+    /// One-time Steam Guard code. It is passed to SteamCMD for this run only
+    /// and is never written to the config.
+    pub fn with_guard_code(mut self, code: impl Into<String>) -> Self {
+        self.guard_code = code.into();
+        self
+    }
+
+    /// True when SteamCMD logs in as `anonymous` (no account name).
+    pub fn is_anonymous(&self) -> bool {
+        let login = self.login.trim();
+        login.is_empty() || login.eq_ignore_ascii_case("anonymous")
+    }
+
     /// `+force_install_dir` is the folder SteamCMD treats as its root; the
     /// Workshop cache is always placed under `<root>/steamapps/workshop/...`,
     /// so the root is derived from the cache path when possible.
@@ -318,33 +355,117 @@ impl SteamCmd {
         self.workshop_dir.join(id.to_string())
     }
 
+    /// SteamCMD arguments for a batch. `anonymous` never carries a password.
     pub fn args(&self, ids: &[u64]) -> Vec<String> {
-        let login = if self.login.trim().is_empty() {
+        self.args_with(ids, false)
+    }
+
+    /// Same as [`SteamCmd::args`], optionally adding `validate` to each
+    /// `+workshop_download_item` (used by the per-item repair pass).
+    pub fn args_with(&self, ids: &[u64], validate: bool) -> Vec<String> {
+        let anonymous = self.is_anonymous();
+        let login = if anonymous {
             "anonymous".to_string()
         } else {
             self.login.trim().to_string()
         };
-        let mut args = vec![
-            "+login".to_string(),
-            login,
-            "+force_install_dir".to_string(),
-            self.force_install_dir().display().to_string(),
-        ];
+        let mut args = vec!["+login".to_string(), login];
+        if !anonymous && !self.password.is_empty() {
+            args.push(self.password.clone());
+            let guard = self.guard_code.trim();
+            if !guard.is_empty() {
+                args.push(guard.to_string());
+            }
+        }
+        args.push("+force_install_dir".to_string());
+        args.push(self.force_install_dir().display().to_string());
         for id in ids {
             args.push("+workshop_download_item".to_string());
             args.push(self.app_id.to_string());
             args.push(id.to_string());
+            if validate {
+                args.push("validate".to_string());
+            }
         }
         args.push("+quit".to_string());
         args
     }
 
-    /// Full command line for logs / the "copy command" button.
+    /// The same arguments with the password and Steam Guard code masked, for
+    /// previews, logs and the "copy command" button.
+    pub fn redacted_args(&self, ids: &[u64]) -> Vec<String> {
+        let mut args = self.args(ids);
+        if !self.is_anonymous() && !self.password.is_empty() {
+            // +login, <user>, <password>[, <guard code>]
+            if let Some(password) = args.get_mut(2) {
+                *password = "<密码>".to_string();
+            }
+            if !self.guard_code.trim().is_empty() {
+                if let Some(guard) = args.get_mut(3) {
+                    *guard = "<Steam 令牌>".to_string();
+                }
+            }
+        }
+        args
+    }
+
+    /// Full command line for logs / the "copy command" button. Credentials
+    /// are masked; use [`SteamCmd::args`] to actually run SteamCMD.
     pub fn command_line(&self, ids: &[u64]) -> String {
-        crate::util::command_line(&self.program, &self.args(ids))
+        crate::util::command_line(&self.program, &self.redacted_args(ids))
+    }
+
+    /// SteamCMD's own Workshop bookkeeping file for this app. A stale or
+    /// corrupt copy is a known cause of `Download item ... failed (Failure)`.
+    pub fn workshop_cache_file(&self) -> PathBuf {
+        self.force_install_dir()
+            .join("steamapps")
+            .join("workshop")
+            .join(format!("appworkshop_{}.acf", self.app_id))
+    }
+
+    /// Move the Workshop cache file aside so SteamCMD rebuilds it. The backup
+    /// is kept as `appworkshop_<app>.acf.bak` and never deleted.
+    fn back_up_workshop_cache(&self) -> std::io::Result<Option<PathBuf>> {
+        let cache = self.workshop_cache_file();
+        if !cache.is_file() {
+            return Ok(None);
+        }
+        let backup = cache.with_extension("acf.bak");
+        if backup.exists() {
+            let _ = fs::remove_file(&backup);
+        }
+        fs::rename(&cache, &backup)?;
+        Ok(Some(backup))
+    }
+
+    fn run(&self, ids: &[u64], validate: bool) -> Result<DownloadReport> {
+        let output = Command::new(&self.program)
+            .args(self.args_with(ids, validate))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| Error::Io(std::io::Error::new(e.kind(), format!(
+                "cannot run {}: {e}",
+                self.program.display()
+            ))))?;
+        let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+        text.push('\n');
+        text.push_str(&String::from_utf8_lossy(&output.stderr));
+        let mut report = parse_output(&text, ids);
+        report.exit_code = output.status.code();
+        report.log_tail = tail(&text, 40);
+        Ok(report)
     }
 
     /// Run SteamCMD and wait for it. Long downloads mean this blocks.
+    ///
+    /// A named login first runs the whole batch. If some items still fail, the
+    /// Workshop cache file is backed up, then each failed item is retried once
+    /// with `validate` in its own SteamCMD process. Anonymous logins skip the
+    /// repair pass: DayZ Workshop items normally require an account that owns
+    /// the game, so retrying anonymously only wastes time.
     pub fn download(&self, ids: &[u64]) -> Result<DownloadReport> {
         let ids: Vec<u64> = {
             let mut v: Vec<u64> = ids.to_vec();
@@ -359,22 +480,37 @@ impl SteamCmd {
         if let Some(parent) = self.workshop_dir.parent() {
             fs::create_dir_all(parent)?;
         }
-        let output = Command::new(&self.program)
-            .args(self.args(&ids))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .map_err(|e| Error::Io(std::io::Error::new(e.kind(), format!(
-                "cannot run {}: {e}",
-                self.program.display()
-            ))))?;
-        let mut text = String::from_utf8_lossy(&output.stdout).to_string();
-        text.push('\n');
-        text.push_str(&String::from_utf8_lossy(&output.stderr));
-        let mut report = parse_output(&text, &ids);
-        report.exit_code = output.status.code();
-        report.log_tail = tail(&text, 40);
+        let mut report = self.run(&ids, false)?;
+        if self.is_anonymous() {
+            return Ok(report);
+        }
+        let failed: Vec<u64> = report
+            .failed()
+            .iter()
+            .filter_map(|item| match item.outcome {
+                DownloadOutcome::Failed(_) => Some(item.id),
+                _ => None,
+            })
+            .collect();
+        if failed.is_empty() {
+            return Ok(report);
+        }
+
+        // Backup failures (permissions, disk full) must not hide the real
+        // SteamCMD error; the retry simply runs against the existing cache.
+        let _ = self.back_up_workshop_cache();
+        for id in failed {
+            let retry = self.run(&[id], true)?;
+            report.log_tail = retry.log_tail.clone();
+            report.exit_code = retry.exit_code;
+            if let Some(item) = retry.results.into_iter().next() {
+                if let Some(slot) = report.results.iter_mut().find(|r| r.id == id) {
+                    if item.outcome.is_ok() || matches!(item.outcome, DownloadOutcome::Failed(_)) {
+                        slot.outcome = item.outcome;
+                    }
+                }
+            }
+        }
         Ok(report)
     }
 }
@@ -450,19 +586,54 @@ pub fn explain_failure(log: &str) -> Option<String> {
     let lower = log.to_lowercase();
     if lower.contains("ld-linux.so.2") || lower.contains("required file not found") {
         return Some(
-            "steamcmd needs 32-bit runtime libraries (libc6:i386 / lib32gcc-s1); \
-             install them with: sudo apt install lib32gcc-s1 libc6:i386"
+            "SteamCMD 需要 32 位运行库（libc6:i386 / lib32gcc-s1）；\
+             在 Debian/Ubuntu 上可执行：sudo apt install lib32gcc-s1 libc6:i386"
                 .to_string(),
         );
     }
     if lower.contains("steamcmd: not found") || lower.contains("no such file") {
-        return Some("steamcmd binary is missing or not executable".to_string());
+        return Some("找不到 SteamCMD，或它没有执行权限；请检查设置中的路径。".to_string());
     }
-    if lower.contains("invalid password") || lower.contains("account logon denied") {
-        return Some("SteamCMD login failed: check steamcmd_login in the settings".to_string());
+    if lower.contains("invalid password") {
+        return Some("SteamCMD 密码不正确；请到「设置 → 模组下载（SteamCMD）」重新填写账号密码。".to_string());
     }
-    if lower.contains("rate limit exceeded") {
-        return Some("Steam rate limit hit: wait a few minutes and retry".to_string());
+    if lower.contains("account logon denied")
+        || lower.contains("two-factor")
+        || lower.contains("2-factor")
+        || lower.contains("steam guard")
+        || lower.contains("authenticator")
+    {
+        return Some(
+            "Steam 账号登录被拒绝：请检查账号和密码；若账号开启了 Steam 令牌，\
+             请在设置里填写当前的一次性 Steam 令牌验证码后重试。"
+                .to_string(),
+        );
+    }
+    if lower.contains("rate limit") || lower.contains("too many requests") {
+        return Some("触发了 Steam 的请求频率限制，请等待几分钟后重试。".to_string());
+    }
+    if lower.contains("no subscription") {
+        return Some(
+            "Steam 表示该物品没有订阅记录（可能已下架、设为私有，或不属于 DayZ）；\
+             请在该模组的创意工坊页面确认物品仍然公开。"
+                .to_string(),
+        );
+    }
+    if lower.contains("failed (failure)") {
+        if lower.contains("connecting anonymously") {
+            return Some(
+                "Steam 拒绝了模组下载：匿名登录通常无法下载 DayZ 的创意工坊物品。\
+                 请到「设置 → 模组下载（SteamCMD）」填写拥有 DayZ 的 Steam 账号和密码；\
+                 若账号启用了 Steam 令牌，还需要填写当前的一次性验证码。"
+                    .to_string(),
+            );
+        }
+        return Some(
+            "Steam 拒绝了模组下载：请确认该账号拥有 DayZ、密码和 Steam 令牌验证码正确，\
+             并且磁盘空间充足；启动器已自动备份工坊缓存并逐项重试过一次。\
+             若仍失败，可点列表里的「工坊」按钮在 Steam 中手动订阅。"
+                .to_string(),
+        );
     }
     None
 }
@@ -498,6 +669,88 @@ mod tests {
     fn honours_named_login() {
         let cmd = cmd().with_login("someone");
         assert_eq!(cmd.args(&[1])[1], "someone");
+    }
+
+    #[test]
+    fn passes_password_and_guard_to_steamcmd() {
+        let cmd = cmd()
+            .with_login("survivor")
+            .with_password("p@ss word")
+            .with_guard_code("ABCDE");
+        let args = cmd.args(&[7]);
+        assert_eq!(args[0], "+login");
+        assert_eq!(args[1], "survivor");
+        assert_eq!(args[2], "p@ss word");
+        assert_eq!(args[3], "ABCDE");
+        assert_eq!(args[4], "+force_install_dir");
+    }
+
+    #[test]
+    fn anonymous_never_passes_credentials() {
+        let cmd = cmd().with_login("anonymous").with_password("secret");
+        let args = cmd.args(&[7]);
+        assert_eq!(args[1], "anonymous");
+        assert!(!args.iter().any(|a| a == "secret"));
+    }
+
+    #[test]
+    fn redacts_credentials_from_command_line() {
+        let cmd = cmd()
+            .with_login("survivor")
+            .with_password("super-secret")
+            .with_guard_code("12345");
+        let line = cmd.command_line(&[7]);
+        assert!(!line.contains("super-secret"));
+        assert!(!line.contains("12345"));
+        assert!(line.contains("<密码>"));
+        assert!(line.contains("<Steam 令牌>"));
+    }
+
+    #[test]
+    fn repair_pass_adds_validate() {
+        let cmd = cmd().with_login("survivor").with_password("pw");
+        let args = cmd.args_with(&[7], true);
+        let item = args
+            .iter()
+            .position(|a| a == "+workshop_download_item")
+            .unwrap();
+        assert_eq!(args[item + 1], "221100");
+        assert_eq!(args[item + 2], "7");
+        assert_eq!(args[item + 3], "validate");
+        assert!(!cmd.args_with(&[7], false).contains(&"validate".to_string()));
+    }
+
+    #[test]
+    fn backs_up_workshop_cache_before_repair() {
+        let root = std::env::temp_dir().join(format!("dz-steamcmd-cache-{}", std::process::id()));
+        let workshop = root.join("steamapps/workshop/content/221100");
+        fs::create_dir_all(&workshop).unwrap();
+        let cmd = SteamCmd::new(PathBuf::from("/usr/bin/steamcmd"), workshop);
+        let cache = cmd.workshop_cache_file();
+        fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        fs::write(&cache, "old cache").unwrap();
+
+        let backup = cmd.back_up_workshop_cache().unwrap().unwrap();
+        assert!(!cache.exists());
+        assert_eq!(backup.file_name().unwrap(), "appworkshop_221100.acf.bak");
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "old cache");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn anonymous_failure_explains_account_requirement() {
+        let log = "Connecting anonymously to Steam Public...\n\
+                   ERROR! Download item 3565453559 failed (Failure).";
+        let hint = explain_failure(log).unwrap();
+        assert!(hint.contains("匿名登录"), "{hint}");
+        assert!(hint.contains("账号"), "{hint}");
+    }
+
+    #[test]
+    fn guard_failure_explains_one_time_code() {
+        let log = "Login Failure. Account Logon Denied\n";
+        let hint = explain_failure(log).unwrap();
+        assert!(hint.contains("Steam 令牌"), "{hint}");
     }
 
     #[test]

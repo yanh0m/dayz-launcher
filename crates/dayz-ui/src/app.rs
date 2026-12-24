@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use dayz_core::launch::{LaunchPlan, LaunchRequest, ServerTarget};
+use dayz_core::launch::{LaunchMethod, LaunchPlan, LaunchRequest, ServerTarget};
 use dayz_core::modlist::{self, ServerModList};
 use dayz_core::mods::{plan_for_server, ModLibrary};
 use dayz_core::dzsa::DzsaDirectory;
@@ -106,6 +106,8 @@ pub struct DayzApp {
     pub mod_download_log: Option<String>,
     pub steamcmd_check_busy: bool,
     pub steamcmd_status: Option<String>,
+    /// One-time Steam Guard code; kept in memory only and cleared after a run.
+    pub steamcmd_guard: String,
     /// Filter text for the server required-mod list.
     pub mod_filter: String,
     /// Servers whose missing mods were already auto-downloaded once, so the
@@ -180,6 +182,7 @@ impl DayzApp {
             mod_download_log: None,
             steamcmd_check_busy: false,
             steamcmd_status: None,
+            steamcmd_guard: String::new(),
             mod_filter: String::new(),
             auto_downloaded: std::collections::HashSet::new(),
             toast: None,
@@ -465,6 +468,11 @@ impl DayzApp {
                 }
                 Msg::ModDownload { ids, result } => {
                     self.mod_download_busy = None;
+                    // A Steam Guard code is single-use; never keep it around
+                    // after SteamCMD has returned.
+                    if !self.store.config.steamcmd_login.trim().is_empty() {
+                        self.steamcmd_guard.clear();
+                    }
                     match result {
                         Ok(report) => {
                             let mut lines = Vec::new();
@@ -475,26 +483,28 @@ impl DayzApp {
                                     lines.push(format!("{} 失败：{reason}", item.id));
                                 }
                             }
-                            if let Some(hint) =
-                                dayz_core::steamcmd::explain_failure(&report.log_tail)
-                            {
-                                lines.push(hint);
+                            if !report.is_ok() {
+                                if let Some(hint) =
+                                    dayz_core::steamcmd::explain_failure(&report.log_tail)
+                                {
+                                    lines.push(hint);
+                                }
                             }
                             self.mod_download_log = Some(if lines.is_empty() {
-                                format!("下载完成：{}", report.summary())
+                                format!("下载完成：{}", report.summary_zh())
                             } else {
                                 lines.join("\n")
                             });
                             if report.is_ok() {
                                 self.toast_ok(format!(
                                     "SteamCMD 完成：{}，正在重新扫描模组",
-                                    report.summary()
+                                    report.summary_zh()
                                 ));
                                 self.rescan_mods(ctx);
                             } else {
                                 self.toast_error(format!(
                                     "SteamCMD 未全部成功：{}",
-                                    report.summary()
+                                    report.summary_zh()
                                 ));
                             }
                             let _ = ids;
@@ -718,12 +728,13 @@ impl DayzApp {
             self.toast_error("没有找到 DayZ，无法确定创意工坊目录。请在「设置」里指定游戏目录。");
             return;
         };
+        let guard = self.steamcmd_guard.trim().to_string();
         let cmd = match self
             .store
             .config
             .steamcmd(Some(install.workshop_dir()))
         {
-            Ok(cmd) => cmd,
+            Ok(cmd) => cmd.with_guard_code(guard),
             Err(err) => {
                 self.toast_error(format!(
                     "无法使用 SteamCMD：{err}。可在「设置 → 模组下载」里指定 steamcmd 路径。"
@@ -819,11 +830,28 @@ impl DayzApp {
             mod_paths = self.mods.mod_paths();
         }
 
+        // Joining a server must start the game itself. `steam.exe -applaunch
+        // 221100` hands over to DayZ's official launcher, which ignores the
+        // connection arguments and shows its own window instead of entering
+        // the server; a direct `DayZ_BE.exe` / `DayZ_x64.exe` start keeps
+        // `-connect` / `-port` / `-mod` on the game command line.
+        let joining = target.is_some();
+        let method = if joining {
+            LaunchMethod::Direct
+        } else {
+            self.store.config.launch_method
+        };
+        let mut flags = self.store.config.flags.clone();
+        if joining && install.battleye_launcher().is_some() {
+            // Most servers enforce BattlEye; the BE shim is what the official
+            // launcher would start anyway, just without its window.
+            flags.use_battleye = true;
+        }
         let request = LaunchRequest {
             install,
             steam_exe: self.steam.as_ref().map(|s| s.steam_executable()),
-            method: self.store.config.launch_method,
-            flags: self.store.config.flags.clone(),
+            method,
+            flags,
             player_name: self.store.config.player_name.clone(),
             server: target.as_ref().map(|addr| ServerTarget {
                 addr: addr.clone(),
@@ -852,7 +880,11 @@ impl DayzApp {
                 }
                 self.store.config.last_server = target.clone();
                 let _ = self.store.save();
-                self.toast_ok(format!("DayZ 已启动（进程号 {pid}）"));
+                if joining {
+                    self.toast_ok(format!("DayZ 已直接启动并连接服务器（进程号 {pid}）"));
+                } else {
+                    self.toast_ok(format!("DayZ 已启动（进程号 {pid}）"));
+                }
                 if self.store.config.close_on_launch {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }

@@ -39,13 +39,13 @@ Windows 64 位版由 GitHub Actions 自动构建，发布在 [Releases](https://
 | 模组加载顺序 | ✅ | 上移/下移、全启用/全禁用，顺序写入 `-mod=` 参数 |
 | 模组缺失提示 | ✅ | 详情页逐条标记「已装」/「停用」/「缺失」，并给出工坊链接 |
 | 加入前模组确认弹窗 | ✅ | 任何「加入服务器」入口（地址栏连接、最近进入/收藏链接、服务器详情「加入服务器」按钮）都会先弹出确认窗：展示所需模组、本地状态（已安装/已停用/缺失/需更新）、大小、工坊 ID 与工坊链接；可「下载缺失模组（SteamCMD）」「更新模组（SteamCMD）」「重新扫描模组」「刷新工坊信息」；自带版本检测：把本地副本的时间戳（`appworkshop_221100.acf` 的 `timeupdated`，缺失时退回目录 mtime）与创意工坊 `time_updated` 比对，新版本标「需更新」并在摘要行显示「可更新 N」，模组未齐时禁用「加入服务器」并提示还缺什么；服务器未公布模组列表时提示无法核对；需要密码的服务器在弹窗内输入密码 |
-| 一键启动并进入服务器 | ✅ | Steam 方式走 `steam.exe -applaunch 221100 …`，直连方式直接起 `DayZ_x64.exe` |
+| 一键启动并进入服务器 | ✅ | 「开始游戏」按所选方式启动；所有「加入服务器」入口固定直接运行 `DayZ_BE.exe` / `DayZ_x64.exe` 并附加 `-connect=`/`-port=`/`-mod=`，不经过会打开官方启动器并丢掉连接参数的 `steam.exe -applaunch 221100` |
 | 启动参数 | ✅ | `-nosplash -noPause -window -dologs -adminlog -netlog -freezecheck -newErrorsAreWarnings -scriptDebug -filePatching -nologs -profiles= -bepath= -cpuCount= -maxMem= -maxVRAM= -battleye`，外加自由文本 |
 | 新闻 | ✅ | ISteamNews v2（`community.steam-api.com`，appid 221100） |
 | 配置持久化 | ✅ | JSON，写入失败也降级为内存配置并提示 |
 | 模组工坊信息 | ✅ | `ISteamRemoteStorage/GetPublishedFileDetails/v1`（无需 key）批量补全名称、大小、更新时间、预览图与工坊链接，结果带内存缓存 |
 | 模组版本（更新）检测 | ✅ | 打开「加入服务器」弹窗时，把服务器所需模组的本地时间戳（优先 `steamapps/workshop/appworkshop_221100.acf` 里的 `timeupdated`，读不到时用模组目录 mtime）与工坊 API 的 `time_updated` 比较，较新的条目在弹窗里标为「需更新」，摘要行显示「可更新 N」，详情页同步显示「可更新」并出现「更新 N 个模组」按钮；「更新模组（N）」与「下载缺失模组」走同一 SteamCMD 通道，完成后自动重扫。CLI：`dayz mods --server <addr>` 状态列显示 `Outdated`，`--json` 多一个 `outdated` 字段，`--download` 同时覆盖缺失与过期模组 |
-| 模组自动下载（补齐） | ✅ | `dayz mods --server <addr> --download` 或详情页「下载/补齐 N 个模组」：调用 Valve 官方 **SteamCMD** `+workshop_download_item 221100 <id>` 直接落到 `steamapps/workshop/content/221100/<id>`，效果等同订阅；完成自动重扫 |
+| 模组自动下载（补齐） | ✅ | `dayz mods --server <addr> --download` 或详情页「下载/补齐 N 个模组」：调用 Valve 官方 **SteamCMD** `+workshop_download_item 221100 <id>` 直接落到 `steamapps/workshop/content/221100/<id>`，效果等同订阅；完成自动重扫。DayZ 工坊物品通常不接受匿名下载，设置中可填 **拥有 DayZ 的账号、密码与一次性 Steam 令牌验证码**（需先安装 SteamCMD）。批量失败时会备份 `appworkshop_221100.acf`，再对失败项逐项 `validate` 重试一次；匿名失败给出中文指引 |
 | 替账号「订阅」 | ➖ | `ISteamRemoteStorage/SubscribePublishedFile` 是**发行商**接口（partner key + `partner.steam-api.com`），`ISteamUGC::SubscribeItem` 只在游戏进程内可用。第三方程序无法伪造订阅，因此走 SteamCMD 下载 + 工坊页入口 |
 | 账号登录 | ➖ | DayZ 启动器本身没有账号体系，身份由 Steam 客户端承担 |
 
@@ -134,18 +134,22 @@ dayz config                                   # 当前配置（JSON）
 
 ## 5. 启动方式与参数映射
 
-**Steam 方式（默认）**——推荐。由 Steam 负责 DRM、BattlEye 与工坊内容挂载：
+**Steam 方式（默认，仅用于「开始游戏」）**——由 Steam 负责 DRM、BattlEye 与工坊内容挂载：
 
 ```
 "C:\Program Files (x86)\Steam\steam.exe" -applaunch 221100 \
     -mod="…\workshop\content\221100\1559212036;…\workshop\content\221100\1564026768" \
-    -name=Survivor -connect=203.0.113.7:2302 -password=hunter2 -nosplash -noPause
+    -name=Survivor -nosplash -noPause
 ```
 
-**直连方式**——跳过 Steam 客户端，直接起游戏（省内存，但要求游戏已激活）：
+注意：`steam.exe -applaunch 221100` 会交给 DayZ 的官方启动器处理，官方启动器会忽略 `-connect` 等连接参数，只显示自己的窗口 —— 所以 Steam 方式不用于加入服务器。
+
+**加入服务器（始终直连）**——无论参数页选的是哪种方式，所有「加入服务器」入口都会直接启动游戏程序，不经过 Steam 或官方启动器；安装目录存在 `DayZ_BE.exe` 时优先用它（BattlEye shim），否则用 `DayZ_x64.exe`：
 
 ```
-"C:\…\steamapps\common\DayZ\DayZ_x64.exe" -mod=… -connect=… -name=…
+"C:\…\steamapps\common\DayZ\DayZ_BE.exe" \
+    -mod=…\workshop\content\221100\1559212036;… \
+    -name=Survivor -connect=203.0.113.7 -port=2302 -password=hunter2 -nosplash -noPause
 ```
 
 **不再提供 `steam://connect/<ip:port>` 按钮**：Steam 客户端自 2023 年 9 月更新起，经 `steam://connect/` 链接（以及 Steam 自带的服务器浏览器）连接 DayZ 服务器时会报「Unable to connect to the server, the application ID specified by the server is invalid.」——Bohemia 反馈单 T180671 已确认，至今未修（`steam://run/221100/+connect` 只启动启动器，不会直连）。本项目所有「加入服务器」入口都走 `-connect=`/`-port=` 参数，不受影响；地址栏仍接受 `steam://connect/ip:port` 输入并自动剥掉前缀。
@@ -295,21 +299,24 @@ Steam 没有给第三方程序留下"替用户订阅"的公开通道：
 所以启动器使用 Valve 官方命令行客户端 SteamCMD，这是社区（含 DZSA 等第三方启动器）通行的合法做法：
 
 ```
-steamcmd +login anonymous \
+steamcmd +login <拥有 DayZ 的 Steam 账号> <密码> [Steam 令牌验证码] \
          +force_install_dir <Steam 库根> \
          +workshop_download_item 221100 1559212036 77 \
          +quit
 ```
 
+DayZ（App 221100）的工坊物品**通常不接受匿名登录**：`+login anonymous` 下载会立刻得到 `ERROR! Download item <id> failed (Failure).`。必须使用拥有 DayZ 的 Steam 账号；若账号启用了 Steam 令牌，还要把当前的一次性验证码作为 `+login` 的第三个参数传入。设置页会保存账号和密码（与 Web API 密钥一样是明文 `config.json`，且命令行预览/日志会脱敏），Steam 令牌验证码只保留在内存中，每次下载结束自动清空。
+
 下载结果落在 `<Steam 库根>/steamapps/workshop/content/221100/<id>`，与 Steam 客户端订阅后的位置完全一致，DayZ 照常识别。`steamcmd.rs` 负责：
 
 - **定位**：配置里的 `steamcmd_path` → 环境变量 `STEAMCMD_PATH` → `PATH` → 常见安装目录（Windows `C:\steamcmd`，Linux `/usr/bin`、`/usr/games`、`~/steamcmd` 等）。
 - **设置里填的路径怎么认**：`clean_configured_path()` 先做清理——去掉首尾空白、去掉资源管理器「复制文件地址」带上的引号、剥掉 `\\?\` 长路径前缀、把 `~` 展开为用户主目录；`probe_program()` 再判断它是什么：文件且名字以 `steamcmd` 开头（Windows：`steamcmd.exe`/`.bat`/`.cmd`；其它平台：`steamcmd.sh`/`steamcmd`）→ 直接用；是文件夹 → 先在文件夹本身找，再向下找一层 `steamcmd/`、`SteamCMD/`、`steamcmd_unix/`（适配官方 zip 解压后多一层目录的结构）。找不到时返回具体的中文原因（路径为空 / 路径不存在 / 不是 SteamCMD / 文件夹里没有），设置页点「检测」会把原因透出来，提示可以填 `steamcmd.exe` 本身，也可以只填它所在的文件夹。保存设置时 `Config::normalize()` 会把清理后的路径写回配置。
-- **命令构造**：`+login anonymous|用户名`、`+force_install_dir`（从工坊缓存路径向上找到 `steamapps` 的父目录）、每个 id 一组 `+workshop_download_item 221100 <id>`、结尾 `+quit`。
+- **命令构造**：`+login anonymous|用户名 [密码 [Steam 令牌]]`（匿名字段绝不会带密码）、`+force_install_dir`（从工坊缓存路径向上找到 `steamapps` 的父目录）、每个 id 一组 `+workshop_download_item 221100 <id>`、结尾 `+quit`。预览与日志使用脱敏参数（`<密码>`、`<Steam 令牌>`）。
+- **失败重试**：命名账号批量下载后仍有失败项时，先把 `<Steam 库根>/steamapps/workshop/appworkshop_221100.acf` 备份为 `.acf.bak`，再对每个失败 id 单独运行一次 `+workshop_download_item 221100 <id> validate`；匿名登录不做无意义的重试。
 - **输出解析**：`Success. Downloaded item <id> to "..."` → 成功；`already up to date` → 已是最新；`ERROR! Download item <id> failed` / `No subscription` → 失败并保留原因；无结论行 → 未知。id 用数字边界匹配，避免 `5` 命中 `1559212036`。
-- **失败诊断**：`explain_failure()` 把 `ld-linux.so.2` 缺失翻译成"装 `lib32gcc-s1`/`libc6:i386`"，登录失败、限流也各有对应文案。
+- **失败诊断**：`explain_failure()` 把 `ld-linux.so.2` 缺失翻译成"装 `lib32gcc-s1`/`libc6:i386`"，并为匿名失败、密码错误、Steam 令牌、限流、无订阅、普通 `failed (Failure)` 给出中文指引。
 
-UI 侧：详情页「所需模组」逐条显示状态 + 大小 + 更新时间 + 工坊按钮；顶部按钮「下载/补齐 N 个模组」触发下载，完成后自动重扫并刷新。设置页「模组下载（SteamCMD）」提供路径、登录方式、是否显示工坊信息、是否自动补齐（默认关闭，避免未授权写盘），以及一键「检测」。
+UI 侧：详情页「所需模组」逐条显示状态 + 大小 + 更新时间 + 工坊按钮；顶部按钮「下载/补齐 N 个模组」触发下载，完成后自动重扫并刷新。设置页「模组下载（SteamCMD）」提供路径、SteamCMD 账号、密码、一次性 Steam 令牌验证码、是否显示工坊信息、是否自动补齐（默认关闭，避免未授权写盘），以及一键「检测」。
 
 ### 7.6 中文字体从哪来
 
@@ -328,14 +335,14 @@ DayZ 1.30 起 `no3rd` 这个 keyword 的语义发生了反转（DZG-1327）。�
 **Steam 的 `steam://connect/` 链接失效**：自 2023 年 9 月的 Steam 客户端更新起，用 `steam://connect/<ip>:<port>`（或 Steam 自带的服务器浏览器「连接」）连 DayZ 服务器会报「Unable to connect to the server, the application ID specified by the server is invalid.」，Bohemia 反馈单 <https://feedback.bistudio.com/T180671> 有记录，至今未修；`steam://run/221100/+connect <ip>:<port>` 也只是启动启动器，不直连。
 
 - 起因在服务器侧：很多 DayZ 服的 `A2S_INFO` 没有上报正确的 app id（常见是 `0`），Steam 的链接分发逻辑便判定「app id 无效」。
-- 本项目因此**不提供**「Steam 连接」按钮，也**不推荐**任何 `steam://connect` 路径；所有加入入口都走 `steam.exe -applaunch 221100 -connect=<host> -port=<port>`（或直连 `DayZ_x64.exe`），不经过 Steam 的链接分发。
+- 本项目因此**不提供**「Steam 连接」按钮，也**不推荐**任何 `steam://connect` 路径；所有「加入服务器」入口都直接运行 `DayZ_BE.exe`（优先）或 `DayZ_x64.exe` 并附上 `-connect=<host> -port=<port>`，既不经过 Steam 的链接分发，也不经过会忽略连接参数的 `steam.exe -applaunch 221100`。
 - 诊断信息：`ServerInfo` 保留了 UDP 查询得到的 `reported_app_id` / `reported_game_id`（`Web API` / 社区 API 行没有这两个字段，为 `None`）。详情页在服务器上报的 app id 既不是 `221100` 也不是 `1024020` 时显示「上报的 App ID：未上报（A2S 为 0）」或「异常」，并提示改用「加入服务器」按钮。
 - 地址栏仍然接受 `steam://connect/ip:port` 这种输入（`util::parse_host_port` 会剥掉前缀），只是启动器不再自己发这个 URL。
 
 ## 8. 测试与验证
 
 ```
-cargo test -p dayz-core      # 91 passed
+cargo test -p dayz-core      # 99 passed
 cargo test -p dayz-ui --test smoke  # 3 passed（无头渲染全部 6 个 tab）
 ```
 
@@ -358,7 +365,7 @@ cargo test -p dayz-ui --test smoke  # 3 passed（无头渲染全部 6 个 tab）
 2. **没有有效的 key，`GetServerList` 的成功路径未在真机验证**。开发沙箱里 `community.steam-api.com`（HTTPS）可达，无 key 与错 key 两条失败分支都已实测（后者是 Steam 返回的真实 403），但手上没有有效 key，所以「一串真实条目被解析成列表」这一步目前只有单元测试样本覆盖。你填上自己的 key 后点一次 `Test` 就能确认。走 `Dzsa` 源则不需要 key。
 3. **A2S 与主服务器仍未与真实服务器联调**：沙箱 UDP 出站被阻断、`hl2master.steampowered.com` 不解析，这两部分只有协议单测与回环 UDP 测试。这也是把 `Dzsa` 设为默认源的原因：服务器详情与模组列表都走 HTTPS，不再依赖 UDP。DZSA 的在线请求已在本沙箱实测：`dayz servers` 返回 9572 台服务器并自带模组数（0.3 s 级别响应约 10–15 s），`dayz server <addr>` 与 `dayz mods --server <addr>` 在社区 API 命中时完全不发 UDP 就能列出 18 个模组与工坊元数据。
 4. **「自动订阅」不是真的调用 Steam 订阅接口**，而是用官方 SteamCMD 下载到工坊缓存目录（见 §7.5）。原因：`SubscribePublishedFile` 需要发行商密钥、`SubscribeItem` 只能在游戏进程内调用，第三方程序无法伪造。因此：下载后 Steam 客户端不会把该物品显示为「已订阅」，但 DayZ 能正常加载；卸载/取消订阅仍需在 Steam 客户端操作。此外 SteamCMD 下载要求本机已安装 SteamCMD，Linux 还需 32 位运行库（`lib32gcc-s1`、`libc6:i386`）。
-5. **SteamCMD 下载路径未在真机验证**：开发沙箱无法运行 SteamCMD（缺 32 位 loader），命令拼装与输出解析有单测覆盖，实际下载只在具备 SteamCMD 的机器上才可验证。
+5. **SteamCMD 下载路径未在真机验证**：开发沙箱无法运行 SteamCMD（缺 32 位 loader；Windows 实机也未在本环境运行），命令拼装、登录参数、脱敏、缓存备份与输出解析有单测覆盖。DayZ 工坊下载需要拥有游戏的账号这一点来自公开的 SteamCMD 使用经验（Valve 未发布逐游戏的白名单文档）；如果你已填写账号密码仍失败，请把 SteamCMD 的完整输出反馈出来，并可用列表里的「工坊」按钮在 Steam 客户端手动订阅作为兜底。**加入服务器改为直连 `DayZ_BE.exe` / `DayZ_x64.exe` 同样未在真实 Windows 上验证**，但不再经过官方启动器这一点是由 `steam.exe -applaunch` 的已知行为决定的。
 6. 只有当社区 API 未收录该服务器、且它不回 `A2S_RULES` 时，启动器才无法得知所需模组；此时不猜测、不自动下载。
 7. **不做服务器端功能**（开服、RCON 管理），也不修改游戏文件与 BattlEye。
 8. 服务器列表按需渲染：表格用 `ScrollArea::show_rows` 只绘制可见行，因此不再有「最多显示 1500 条」的硬截断，只有 GPU 与滚动流畅度的自然上限。
@@ -371,10 +378,10 @@ MIT，见 [LICENSE](LICENSE)。
 
 ## English summary
 
-A native DayZ launcher written in Rust with [egui](https://github.com/emilk/egui) — no Electron, no webview. It scans Steam libraries for DayZ, pulls the server list from `IGameServersService/GetServerList/v1` on the Steam Web API (`community.steam-api.com`) or, without any key, from the community DayZ SA Launcher API (`https://dayzsalauncher.com/api/v1/launcher/servers/dayz`, which also carries each server's mod list so no A2S round-trip is needed); A2S_INFO/A2S_RULES remain as the fallback for addresses the community API does not know, reconciles it with locally installed Workshop items, and launches the game through `steam -applaunch 221100` (or directly) with the right `-mod=`, `-connect=`, `-name=` and graphics/logging flags.
+A native DayZ launcher written in Rust with [egui](https://github.com/emilk/egui) — no Electron, no webview. It scans Steam libraries for DayZ, pulls the server list from `IGameServersService/GetServerList/v1` on the Steam Web API (`community.steam-api.com`) or, without any key, from the community DayZ SA Launcher API (`https://dayzsalauncher.com/api/v1/launcher/servers/dayz`, which also carries each server's mod list so no A2S round-trip is needed); A2S_INFO/A2S_RULES remain as the fallback for addresses the community API does not know, reconciles it with locally installed Workshop items, and launches the game with the right `-mod=`, `-connect=`, `-name=` and graphics/logging flags: a plain "Play" goes through `steam -applaunch 221100` unless you pick direct launch, while **joining a server always runs `DayZ_BE.exe`/`DayZ_x64.exe` directly**, because Steam hands `-applaunch` to the official launcher, which drops `-connect`/`-port`. Mismatched mods are listed in a dialog before joining, with local install state, update detection and a one-click download/update button.
 
 ```bash
-cargo test                     # 85 core tests + headless UI smoke tests
+cargo test                     # 99 core tests + headless UI smoke tests
 cargo run -p dayz-launcher     # GUI
 cargo run -p dayz-cli -- detect
 ```
@@ -383,4 +390,4 @@ Mods are handled in three steps: the community API's `mods[].steamWorkshopId` (o
 
 Subscription itself cannot be forged: `SubscribePublishedFile` is a publisher-only endpoint (partner key, `partner.steam-api.com`) and `ISteamUGC::SubscribeItem` only exists inside a running Steam game, so the launcher never pretends to subscribe — it downloads through the official channel and, where an item cannot be fetched, links to its Workshop page.
 
-Known gaps: never run on Windows in this environment (registry lookup, `-applaunch`, BattlEye paths are implemented from documentation but untested on a real machine); no successful `GetServerList` call was possible here because no API key was available (the failure paths were verified against the live endpoint); and SteamCMD could not be executed in the sandbox (32-bit loader `ld-linux.so.2` is missing), so its command construction and output parsing are unit tested but a real download is unverified.
+Known gaps: never run on Windows in this environment (registry lookup, `-applaunch`, BattlEye paths are implemented from documentation but untested on a real machine); no successful `GetServerList` call was possible here because no API key was available (the failure paths were verified against the live endpoint); and SteamCMD could not be executed in the sandbox (32-bit loader `ld-linux.so.2` is missing), so its command construction, credential redaction, cache backup and output parsing are unit tested but a real download is unverified. DayZ Workshop items generally refuse anonymous SteamCMD logins, so the settings page takes a Steam account name, password and a one-time Steam Guard code (kept in memory only); on `Download item ... failed (Failure)` the launcher backs up `appworkshop_221100.acf` and retries each failed id once with `validate`, and the mod dialog's Workshop button remains the manual fallback. Direct launch when joining a server is likewise untested on real Windows, though the `-applaunch` behaviour it avoids is documented.
