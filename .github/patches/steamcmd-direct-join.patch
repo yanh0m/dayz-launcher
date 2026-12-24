@@ -1,0 +1,704 @@
+--- a/crates/dayz-core/src/steamcmd.rs
++++ b/crates/dayz-core/src/steamcmd.rs
+@@ -103,2 +103,15 @@
+     }
++
++    /// Chinese summary for the window's toast and dialog.
++    pub fn summary_zh(&self) -> String {
++        if self.results.is_empty() {
++            return "没有需要下载的模组".to_string();
++        }
++        format!(
++            "成功 {} 个 / 共 {} 个（失败 {} 个）",
++            self.succeeded(),
++            self.results.len(),
++            self.results.len() - self.succeeded()
++        )
++    }
+ }
+@@ -250,2 +263,6 @@
+     pub login: String,
++    /// Password for a named login. Never shown in previews or logs.
++    pub password: String,
++    /// One-time Steam Guard code for a named login (optional).
++    pub guard_code: String,
+ }
+@@ -259,2 +276,4 @@
+             login: String::new(),
++            password: String::new(),
++            guard_code: String::new(),
+         }
+@@ -291,2 +310,20 @@
+ 
++    pub fn with_password(mut self, password: impl Into<String>) -> Self {
++        self.password = password.into();
++        self
++    }
++
++    /// One-time Steam Guard code. It is passed to SteamCMD for this run only
++    /// and is never written to the config.
++    pub fn with_guard_code(mut self, code: impl Into<String>) -> Self {
++        self.guard_code = code.into();
++        self
++    }
++
++    /// True when SteamCMD logs in as `anonymous` (no account name).
++    pub fn is_anonymous(&self) -> bool {
++        let login = self.login.trim();
++        login.is_empty() || login.eq_ignore_ascii_case("anonymous")
++    }
++
+     /// `+force_install_dir` is the folder SteamCMD treats as its root; the
+@@ -320,4 +357,12 @@
+ 
++    /// SteamCMD arguments for a batch. `anonymous` never carries a password.
+     pub fn args(&self, ids: &[u64]) -> Vec<String> {
+-        let login = if self.login.trim().is_empty() {
++        self.args_with(ids, false)
++    }
++
++    /// Same as [`SteamCmd::args`], optionally adding `validate` to each
++    /// `+workshop_download_item` (used by the per-item repair pass).
++    pub fn args_with(&self, ids: &[u64], validate: bool) -> Vec<String> {
++        let anonymous = self.is_anonymous();
++        let login = if anonymous {
+             "anonymous".to_string()
+@@ -326,8 +371,12 @@
+         };
+-        let mut args = vec![
+-            "+login".to_string(),
+-            login,
+-            "+force_install_dir".to_string(),
+-            self.force_install_dir().display().to_string(),
+-        ];
++        let mut args = vec!["+login".to_string(), login];
++        if !anonymous && !self.password.is_empty() {
++            args.push(self.password.clone());
++            let guard = self.guard_code.trim();
++            if !guard.is_empty() {
++                args.push(guard.to_string());
++            }
++        }
++        args.push("+force_install_dir".to_string());
++        args.push(self.force_install_dir().display().to_string());
+         for id in ids {
+@@ -336,2 +385,5 @@
+             args.push(id.to_string());
++            if validate {
++                args.push("validate".to_string());
++            }
+         }
+@@ -341,24 +393,53 @@
+ 
+-    /// Full command line for logs / the "copy command" button.
++    /// The same arguments with the password and Steam Guard code masked, for
++    /// previews, logs and the "copy command" button.
++    pub fn redacted_args(&self, ids: &[u64]) -> Vec<String> {
++        let mut args = self.args(ids);
++        if !self.is_anonymous() && !self.password.is_empty() {
++            // +login, <user>, <password>[, <guard code>]
++            if let Some(password) = args.get_mut(2) {
++                *password = "<密码>".to_string();
++            }
++            if !self.guard_code.trim().is_empty() {
++                if let Some(guard) = args.get_mut(3) {
++                    *guard = "<Steam 令牌>".to_string();
++                }
++            }
++        }
++        args
++    }
++
++    /// Full command line for logs / the "copy command" button. Credentials
++    /// are masked; use [`SteamCmd::args`] to actually run SteamCMD.
+     pub fn command_line(&self, ids: &[u64]) -> String {
+-        crate::util::command_line(&self.program, &self.args(ids))
++        crate::util::command_line(&self.program, &self.redacted_args(ids))
+     }
+ 
+-    /// Run SteamCMD and wait for it. Long downloads mean this blocks.
+-    pub fn download(&self, ids: &[u64]) -> Result<DownloadReport> {
+-        let ids: Vec<u64> = {
+-            let mut v: Vec<u64> = ids.to_vec();
+-            v.retain(|id| *id > 0);
+-            v.sort_unstable();
+-            v.dedup();
+-            v
+-        };
+-        if ids.is_empty() {
+-            return Ok(DownloadReport::default());
++    /// SteamCMD's own Workshop bookkeeping file for this app. A stale or
++    /// corrupt copy is a known cause of `Download item ... failed (Failure)`.
++    pub fn workshop_cache_file(&self) -> PathBuf {
++        self.force_install_dir()
++            .join("steamapps")
++            .join("workshop")
++            .join(format!("appworkshop_{}.acf", self.app_id))
++    }
++
++    /// Move the Workshop cache file aside so SteamCMD rebuilds it. The backup
++    /// is kept as `appworkshop_<app>.acf.bak` and never deleted.
++    fn back_up_workshop_cache(&self) -> std::io::Result<Option<PathBuf>> {
++        let cache = self.workshop_cache_file();
++        if !cache.is_file() {
++            return Ok(None);
+         }
+-        if let Some(parent) = self.workshop_dir.parent() {
+-            fs::create_dir_all(parent)?;
++        let backup = cache.with_extension("acf.bak");
++        if backup.exists() {
++            let _ = fs::remove_file(&backup);
+         }
++        fs::rename(&cache, &backup)?;
++        Ok(Some(backup))
++    }
++
++    fn run(&self, ids: &[u64], validate: bool) -> Result<DownloadReport> {
+         let output = Command::new(&self.program)
+-            .args(self.args(&ids))
++            .args(self.args_with(ids, validate))
+             .stdin(Stdio::null())
+@@ -374,3 +455,3 @@
+         text.push_str(&String::from_utf8_lossy(&output.stderr));
+-        let mut report = parse_output(&text, &ids);
++        let mut report = parse_output(&text, ids);
+         report.exit_code = output.status.code();
+@@ -379,2 +460,57 @@
+     }
++
++    /// Run SteamCMD and wait for it. Long downloads mean this blocks.
++    ///
++    /// A named login first runs the whole batch. If some items still fail, the
++    /// Workshop cache file is backed up, then each failed item is retried once
++    /// with `validate` in its own SteamCMD process. Anonymous logins skip the
++    /// repair pass: DayZ Workshop items normally require an account that owns
++    /// the game, so retrying anonymously only wastes time.
++    pub fn download(&self, ids: &[u64]) -> Result<DownloadReport> {
++        let ids: Vec<u64> = {
++            let mut v: Vec<u64> = ids.to_vec();
++            v.retain(|id| *id > 0);
++            v.sort_unstable();
++            v.dedup();
++            v
++        };
++        if ids.is_empty() {
++            return Ok(DownloadReport::default());
++        }
++        if let Some(parent) = self.workshop_dir.parent() {
++            fs::create_dir_all(parent)?;
++        }
++        let mut report = self.run(&ids, false)?;
++        if self.is_anonymous() {
++            return Ok(report);
++        }
++        let failed: Vec<u64> = report
++            .failed()
++            .iter()
++            .filter_map(|item| match item.outcome {
++                DownloadOutcome::Failed(_) => Some(item.id),
++                _ => None,
++            })
++            .collect();
++        if failed.is_empty() {
++            return Ok(report);
++        }
++
++        // Backup failures (permissions, disk full) must not hide the real
++        // SteamCMD error; the retry simply runs against the existing cache.
++        let _ = self.back_up_workshop_cache();
++        for id in failed {
++            let retry = self.run(&[id], true)?;
++            report.log_tail = retry.log_tail.clone();
++            report.exit_code = retry.exit_code;
++            if let Some(item) = retry.results.into_iter().next() {
++                if let Some(slot) = report.results.iter_mut().find(|r| r.id == id) {
++                    if item.outcome.is_ok() || matches!(item.outcome, DownloadOutcome::Failed(_)) {
++                        slot.outcome = item.outcome;
++                    }
++                }
++            }
++        }
++        Ok(report)
++    }
+ }
+@@ -452,4 +588,4 @@
+         return Some(
+-            "steamcmd needs 32-bit runtime libraries (libc6:i386 / lib32gcc-s1); \
+-             install them with: sudo apt install lib32gcc-s1 libc6:i386"
++            "SteamCMD 需要 32 位运行库（libc6:i386 / lib32gcc-s1）；\
++             在 Debian/Ubuntu 上可执行：sudo apt install lib32gcc-s1 libc6:i386"
+                 .to_string(),
+@@ -458,9 +594,44 @@
+     if lower.contains("steamcmd: not found") || lower.contains("no such file") {
+-        return Some("steamcmd binary is missing or not executable".to_string());
++        return Some("找不到 SteamCMD，或它没有执行权限；请检查设置中的路径。".to_string());
+     }
+-    if lower.contains("invalid password") || lower.contains("account logon denied") {
+-        return Some("SteamCMD login failed: check steamcmd_login in the settings".to_string());
++    if lower.contains("invalid password") {
++        return Some("SteamCMD 密码不正确；请到「设置 → 模组下载（SteamCMD）」重新填写账号密码。".to_string());
+     }
+-    if lower.contains("rate limit exceeded") {
+-        return Some("Steam rate limit hit: wait a few minutes and retry".to_string());
++    if lower.contains("account logon denied")
++        || lower.contains("two-factor")
++        || lower.contains("2-factor")
++        || lower.contains("steam guard")
++        || lower.contains("authenticator")
++    {
++        return Some(
++            "Steam 账号登录被拒绝：请检查账号和密码；若账号开启了 Steam 令牌，\
++             请在设置里填写当前的一次性 Steam 令牌验证码后重试。"
++                .to_string(),
++        );
++    }
++    if lower.contains("rate limit") || lower.contains("too many requests") {
++        return Some("触发了 Steam 的请求频率限制，请等待几分钟后重试。".to_string());
++    }
++    if lower.contains("no subscription") {
++        return Some(
++            "Steam 表示该物品没有订阅记录（可能已下架、设为私有，或不属于 DayZ）；\
++             请在该模组的创意工坊页面确认物品仍然公开。"
++                .to_string(),
++        );
++    }
++    if lower.contains("failed (failure)") {
++        if lower.contains("connecting anonymously") {
++            return Some(
++                "Steam 拒绝了模组下载：匿名登录通常无法下载 DayZ 的创意工坊物品。\
++                 请到「设置 → 模组下载（SteamCMD）」填写拥有 DayZ 的 Steam 账号和密码；\
++                 若账号启用了 Steam 令牌，还需要填写当前的一次性验证码。"
++                    .to_string(),
++            );
++        }
++        return Some(
++            "Steam 拒绝了模组下载：请确认该账号拥有 DayZ、密码和 Steam 令牌验证码正确，\
++             并且磁盘空间充足；启动器已自动备份工坊缓存并逐项重试过一次。\
++             若仍失败，可点列表里的「工坊」按钮在 Steam 中手动订阅。"
++                .to_string(),
++        );
+     }
+@@ -501,2 +672,84 @@
+     }
++
++    #[test]
++    fn passes_password_and_guard_to_steamcmd() {
++        let cmd = cmd()
++            .with_login("survivor")
++            .with_password("p@ss word")
++            .with_guard_code("ABCDE");
++        let args = cmd.args(&[7]);
++        assert_eq!(args[0], "+login");
++        assert_eq!(args[1], "survivor");
++        assert_eq!(args[2], "p@ss word");
++        assert_eq!(args[3], "ABCDE");
++        assert_eq!(args[4], "+force_install_dir");
++    }
++
++    #[test]
++    fn anonymous_never_passes_credentials() {
++        let cmd = cmd().with_login("anonymous").with_password("secret");
++        let args = cmd.args(&[7]);
++        assert_eq!(args[1], "anonymous");
++        assert!(!args.iter().any(|a| a == "secret"));
++    }
++
++    #[test]
++    fn redacts_credentials_from_command_line() {
++        let cmd = cmd()
++            .with_login("survivor")
++            .with_password("super-secret")
++            .with_guard_code("12345");
++        let line = cmd.command_line(&[7]);
++        assert!(!line.contains("super-secret"));
++        assert!(!line.contains("12345"));
++        assert!(line.contains("<密码>"));
++        assert!(line.contains("<Steam 令牌>"));
++    }
++
++    #[test]
++    fn repair_pass_adds_validate() {
++        let cmd = cmd().with_login("survivor").with_password("pw");
++        let args = cmd.args_with(&[7], true);
++        let item = args
++            .iter()
++            .position(|a| a == "+workshop_download_item")
++            .unwrap();
++        assert_eq!(args[item + 1], "221100");
++        assert_eq!(args[item + 2], "7");
++        assert_eq!(args[item + 3], "validate");
++        assert!(!cmd.args_with(&[7], false).contains(&"validate".to_string()));
++    }
++
++    #[test]
++    fn backs_up_workshop_cache_before_repair() {
++        let root = std::env::temp_dir().join(format!("dz-steamcmd-cache-{}", std::process::id()));
++        let workshop = root.join("steamapps/workshop/content/221100");
++        fs::create_dir_all(&workshop).unwrap();
++        let cmd = SteamCmd::new(PathBuf::from("/usr/bin/steamcmd"), workshop);
++        let cache = cmd.workshop_cache_file();
++        fs::create_dir_all(cache.parent().unwrap()).unwrap();
++        fs::write(&cache, "old cache").unwrap();
++
++        let backup = cmd.back_up_workshop_cache().unwrap().unwrap();
++        assert!(!cache.exists());
++        assert_eq!(backup.file_name().unwrap(), "appworkshop_221100.acf.bak");
++        assert_eq!(fs::read_to_string(&backup).unwrap(), "old cache");
++        fs::remove_dir_all(&root).ok();
++    }
++
++    #[test]
++    fn anonymous_failure_explains_account_requirement() {
++        let log = "Connecting anonymously to Steam Public...\n\
++                   ERROR! Download item 3565453559 failed (Failure).";
++        let hint = explain_failure(log).unwrap();
++        assert!(hint.contains("匿名登录"), "{hint}");
++        assert!(hint.contains("账号"), "{hint}");
++    }
++
++    #[test]
++    fn guard_failure_explains_one_time_code() {
++        let log = "Login Failure. Account Logon Denied\n";
++        let hint = explain_failure(log).unwrap();
++        assert!(hint.contains("Steam 令牌"), "{hint}");
++    }
+ 
+--- a/crates/dayz-core/src/config.rs
++++ b/crates/dayz-core/src/config.rs
+@@ -81,2 +81,6 @@
+     pub steamcmd_login: String,
++    /// SteamCMD password for a named login. DayZ Workshop items normally
++    /// require an account that owns the game, so anonymous downloads often
++    /// fail. Stored in plain text like the Web API key; never shown in logs.
++    pub steamcmd_password: String,
+     /// When enabled, selecting a server that misses mods starts a SteamCMD
+@@ -121,2 +125,3 @@
+             steamcmd_login: String::new(),
++            steamcmd_password: String::new(),
+             auto_fetch_mods: false,
+@@ -210,2 +215,4 @@
+         self.steamcmd_login = self.steamcmd_login.trim().to_string();
++        // The password is intentionally not trimmed: leading/trailing spaces
++        // can be part of a real password.
+         self.window_width = self.window_width.clamp(900.0, 3840.0);
+@@ -259,3 +266,5 @@
+         let cmd = steamcmd::SteamCmd::detect(configured.as_deref(), workshop_dir)?;
+-        Ok(cmd.with_login(self.steamcmd_login.clone()))
++        Ok(cmd
++            .with_login(self.steamcmd_login.clone())
++            .with_password(self.steamcmd_password.clone()))
+     }
+--- a/crates/dayz-core/src/launch.rs
++++ b/crates/dayz-core/src/launch.rs
+@@ -137,3 +137,10 @@
+         let game_args = game_arguments(request);
+-        match request.method {
++        // Joining a server always runs the game directly: `steam -applaunch 221100`
++        // hands control to the official launcher, which drops `-connect`/`-port`.
++        let method = if request.server.is_some() {
++            LaunchMethod::Direct
++        } else {
++            request.method
++        };
++        match method {
+             LaunchMethod::Steam => {
+@@ -340,3 +347,5 @@
+     fn builds_steam_plan() {
+-        let plan = LaunchPlan::build(&request()).unwrap();
++        let mut request = request();
++        request.server = None;
++        let plan = LaunchPlan::build(&request).unwrap();
+         assert_eq!(plan.program, PathBuf::from(r"C:\Steam\steam.exe"));
+@@ -344,4 +353,2 @@
+         assert_eq!(plan.args[1], "221100");
+-        assert!(plan.args.contains(&"-connect=203.0.113.10".to_string()));
+-        assert!(plan.args.contains(&"-port=2302".to_string()));
+         assert!(plan.args.contains(&"-name=Survivor".to_string()));
+@@ -389,2 +396,3 @@
+         let mut request = request();
++        request.server = None;
+         request.steam_exe = None;
+@@ -394,2 +402,17 @@
+     }
++
++    #[test]
++    fn joining_a_server_always_runs_the_game_directly() {
++        let mut request = request();
++        request.method = LaunchMethod::Steam;
++        let plan = LaunchPlan::build(&request).unwrap();
++        assert_eq!(plan.method, LaunchMethod::Direct);
++        assert_eq!(
++            plan.program,
++            PathBuf::from(r"C:\Games\DayZ").join("DayZ_x64.exe")
++        );
++        assert!(plan.args.contains(&"-connect=203.0.113.10".to_string()));
++        assert!(plan.args.contains(&"-port=2302".to_string()));
++        assert!(!plan.args.iter().any(|a| a == "-applaunch"));
++    }
+ }
+--- a/crates/dayz-ui/src/app.rs
++++ b/crates/dayz-ui/src/app.rs
+@@ -5,3 +5,3 @@
+ 
+-use dayz_core::launch::{LaunchPlan, LaunchRequest, ServerTarget};
++use dayz_core::launch::{LaunchMethod, LaunchPlan, LaunchRequest, ServerTarget};
+ use dayz_core::modlist::{self, ServerModList};
+@@ -108,2 +108,4 @@
+     pub steamcmd_status: Option<String>,
++    /// One-time Steam Guard code; kept in memory only and cleared after a run.
++    pub steamcmd_guard: String,
+     /// Filter text for the server required-mod list.
+@@ -182,2 +184,3 @@
+             steamcmd_status: None,
++            steamcmd_guard: String::new(),
+             mod_filter: String::new(),
+@@ -467,2 +470,7 @@
+                     self.mod_download_busy = None;
++                    // A Steam Guard code is single-use; never keep it around
++                    // after SteamCMD has returned.
++                    if !self.store.config.steamcmd_login.trim().is_empty() {
++                        self.steamcmd_guard.clear();
++                    }
+                     match result {
+@@ -477,9 +485,11 @@
+                             }
+-                            if let Some(hint) =
+-                                dayz_core::steamcmd::explain_failure(&report.log_tail)
+-                            {
+-                                lines.push(hint);
++                            if !report.is_ok() {
++                                if let Some(hint) =
++                                    dayz_core::steamcmd::explain_failure(&report.log_tail)
++                                {
++                                    lines.push(hint);
++                                }
+                             }
+                             self.mod_download_log = Some(if lines.is_empty() {
+-                                format!("下载完成：{}", report.summary())
++                                format!("下载完成：{}", report.summary_zh())
+                             } else {
+@@ -490,3 +500,3 @@
+                                     "SteamCMD 完成：{}，正在重新扫描模组",
+-                                    report.summary()
++                                    report.summary_zh()
+                                 ));
+@@ -496,3 +506,3 @@
+                                     "SteamCMD 未全部成功：{}",
+-                                    report.summary()
++                                    report.summary_zh()
+                                 ));
+@@ -720,2 +730,3 @@
+         };
++        let guard = self.steamcmd_guard.trim().to_string();
+         let cmd = match self
+@@ -725,3 +736,3 @@
+         {
+-            Ok(cmd) => cmd,
++            Ok(cmd) => cmd.with_guard_code(guard),
+             Err(err) => {
+@@ -821,2 +832,19 @@
+ 
++        // Joining a server must start the game itself. `steam.exe -applaunch
++        // 221100` hands over to DayZ's official launcher, which ignores the
++        // connection arguments and shows its own window instead of entering
++        // the server; a direct `DayZ_BE.exe` / `DayZ_x64.exe` start keeps
++        // `-connect` / `-port` / `-mod` on the game command line.
++        let joining = target.is_some();
++        let method = if joining {
++            LaunchMethod::Direct
++        } else {
++            self.store.config.launch_method
++        };
++        let mut flags = self.store.config.flags.clone();
++        if joining && install.battleye_launcher().is_some() {
++            // Most servers enforce BattlEye; the BE shim is what the official
++            // launcher would start anyway, just without its window.
++            flags.use_battleye = true;
++        }
+         let request = LaunchRequest {
+@@ -824,4 +852,4 @@
+             steam_exe: self.steam.as_ref().map(|s| s.steam_executable()),
+-            method: self.store.config.launch_method,
+-            flags: self.store.config.flags.clone(),
++            method,
++            flags,
+             player_name: self.store.config.player_name.clone(),
+@@ -854,3 +882,7 @@
+                 let _ = self.store.save();
+-                self.toast_ok(format!("DayZ 已启动（进程号 {pid}）"));
++                if joining {
++                    self.toast_ok(format!("DayZ 已直接启动并连接服务器（进程号 {pid}）"));
++                } else {
++                    self.toast_ok(format!("DayZ 已启动（进程号 {pid}）"));
++                }
+                 if self.store.config.close_on_launch {
+--- a/crates/dayz-ui/src/panels.rs
++++ b/crates/dayz-ui/src/panels.rs
+@@ -389,4 +389,5 @@
+                 egui::RichText::new(
+-                    "通过 Steam 启动能保持 BattlEye、Steam 覆盖层与创意工坊记录完整；\
+-                     直接运行则调用安装目录里的 DayZ_x64.exe / DayZ_BE.exe。",
++                    "「通过 Steam 启动」用于普通启动，会由 Steam 调起 DayZ；\
++                     加入服务器时始终直接运行安装目录里的 DayZ_BE.exe / DayZ_x64.exe 并附加 \
++                     -connect 参数，避免官方启动器接管后不进入服务器。",
+                 )
+@@ -798,5 +799,5 @@
+ 
+-                    ui.label("登录方式");
++                    ui.label("SteamCMD 账号");
+                     ui.horizontal(|ui| {
+-                        ui.add(
++                        let edited = ui.add(
+                             egui::TextEdit::singleline(&mut app.store.config.steamcmd_login)
+@@ -805,3 +806,38 @@
+                         );
+-                        hint(ui, "匿名登录即可下载公开工坊物品。");
++                        if edited.changed() {
++                            app.store.mark_dirty();
++                        }
++                        hint(ui, "DayZ 工坊物品通常要求使用拥有游戏的账号。");
++                    });
++                    ui.end_row();
++
++                    let named_login = {
++                        let name = app.store.config.steamcmd_login.trim();
++                        !name.is_empty() && !name.eq_ignore_ascii_case("anonymous")
++                    };
++                    ui.label("SteamCMD 密码");
++                    ui.horizontal(|ui| {
++                        let edited = ui.add_enabled(
++                            named_login,
++                            egui::TextEdit::singleline(&mut app.store.config.steamcmd_password)
++                                .password(true)
++                                .hint_text("使用账号登录时填写密码")
++                                .desired_width(220.0),
++                        );
++                        if edited.changed() {
++                            app.store.mark_dirty();
++                        }
++                        hint(ui, "密码以明文保存在本机 config.json。");
++                    });
++                    ui.end_row();
++
++                    ui.label("Steam 令牌验证码");
++                    ui.horizontal(|ui| {
++                        ui.add_enabled(
++                            named_login,
++                            egui::TextEdit::singleline(&mut app.steamcmd_guard)
++                                .hint_text("一次性验证码，仅在账号启用 Steam 令牌时需要")
++                                .desired_width(220.0),
++                        );
++                        hint(ui, "不会保存；每次下载完成后自动清空。");
+                     });
+@@ -842,2 +878,4 @@
+                  下载完成后 DayZ 会把它当成已订阅的模组读取。\
++                 DayZ 的工坊物品通常不接受匿名下载：请填写拥有 DayZ 的 Steam 账号、密码，\
++                 启用了 Steam 令牌时再填一次性验证码；下载失败时启动器会备份工坊缓存并逐项重试一次。\
+                 Linux 需要先安装 32 位运行库：sudo apt install lib32gcc-s1 libc6:i386。",
+--- a/crates/dayz-cli/src/main.rs
++++ b/crates/dayz-cli/src/main.rs
+@@ -685,3 +685,7 @@
+         .ok_or("DayZ is not installed (run `dayz detect`)")?;
+-    let method = if direct {
++    // Joining a server always starts the game executable directly: Steam's
++    // `-applaunch 221100` opens DayZ's official launcher, which drops the
++    // connection arguments instead of entering the server.
++    let joining = addr.is_some();
++    let method = if direct || joining {
+         LaunchMethod::Direct
+@@ -690,2 +694,6 @@
+     };
++    let mut flags = env.config.config.flags.clone();
++    if joining && install.battleye_launcher().is_some() {
++        flags.use_battleye = true;
++    }
+ 
+@@ -734,3 +742,3 @@
+         method,
+-        flags: env.config.config.flags.clone(),
++        flags,
+         player_name: env.config.config.player_name.clone(),
+--- a/README.md
++++ b/README.md
+@@ -41,3 +41,3 @@
+ | 加入前模组确认弹窗 | ✅ | 任何「加入服务器」入口（地址栏连接、最近进入/收藏链接、服务器详情「加入服务器」按钮）都会先弹出确认窗：展示所需模组、本地状态（已安装/已停用/缺失/需更新）、大小、工坊 ID 与工坊链接；可「下载缺失模组（SteamCMD）」「更新模组（SteamCMD）」「重新扫描模组」「刷新工坊信息」；自带版本检测：把本地副本的时间戳（`appworkshop_221100.acf` 的 `timeupdated`，缺失时退回目录 mtime）与创意工坊 `time_updated` 比对，新版本标「需更新」并在摘要行显示「可更新 N」，模组未齐时禁用「加入服务器」并提示还缺什么；服务器未公布模组列表时提示无法核对；需要密码的服务器在弹窗内输入密码 |
+-| 一键启动并进入服务器 | ✅ | Steam 方式走 `steam.exe -applaunch 221100 …`，直连方式直接起 `DayZ_x64.exe` |
++| 一键启动并进入服务器 | ✅ | 「开始游戏」按所选方式启动；所有「加入服务器」入口固定直接运行 `DayZ_BE.exe` / `DayZ_x64.exe` 并附加 `-connect=`/`-port=`/`-mod=`，不经过会打开官方启动器并丢掉连接参数的 `steam.exe -applaunch 221100` |
+ | 启动参数 | ✅ | `-nosplash -noPause -window -dologs -adminlog -netlog -freezecheck -newErrorsAreWarnings -scriptDebug -filePatching -nologs -profiles= -bepath= -cpuCount= -maxMem= -maxVRAM= -battleye`，外加自由文本 |
+@@ -47,3 +47,3 @@
+ | 模组版本（更新）检测 | ✅ | 打开「加入服务器」弹窗时，把服务器所需模组的本地时间戳（优先 `steamapps/workshop/appworkshop_221100.acf` 里的 `timeupdated`，读不到时用模组目录 mtime）与工坊 API 的 `time_updated` 比较，较新的条目在弹窗里标为「需更新」，摘要行显示「可更新 N」，详情页同步显示「可更新」并出现「更新 N 个模组」按钮；「更新模组（N）」与「下载缺失模组」走同一 SteamCMD 通道，完成后自动重扫。CLI：`dayz mods --server <addr>` 状态列显示 `Outdated`，`--json` 多一个 `outdated` 字段，`--download` 同时覆盖缺失与过期模组 |
+-| 模组自动下载（补齐） | ✅ | `dayz mods --server <addr> --download` 或详情页「下载/补齐 N 个模组」：调用 Valve 官方 **SteamCMD** `+workshop_download_item 221100 <id>` 直接落到 `steamapps/workshop/content/221100/<id>`，效果等同订阅；完成自动重扫 |
++| 模组自动下载（补齐） | ✅ | `dayz mods --server <addr> --download` 或详情页「下载/补齐 N 个模组」：调用 Valve 官方 **SteamCMD** `+workshop_download_item 221100 <id>` 直接落到 `steamapps/workshop/content/221100/<id>`，效果等同订阅；完成自动重扫。DayZ 工坊物品通常不接受匿名下载，设置中可填 **拥有 DayZ 的账号、密码与一次性 Steam 令牌验证码**（需先安装 SteamCMD）。批量失败时会备份 `appworkshop_221100.acf`，再对失败项逐项 `validate` 重试一次；匿名失败给出中文指引 |
+ | 替账号「订阅」 | ➖ | `ISteamRemoteStorage/SubscribePublishedFile` 是**发行商**接口（partner key + `partner.steam-api.com`），`ISteamUGC::SubscribeItem` 只在游戏进程内可用。第三方程序无法伪造订阅，因此走 SteamCMD 下载 + 工坊页入口 |
+@@ -136,3 +136,3 @@
+ 
+-**Steam 方式（默认）**——推荐。由 Steam 负责 DRM、BattlEye 与工坊内容挂载：
++**Steam 方式（默认，仅用于「开始游戏」）**——由 Steam 负责 DRM、BattlEye 与工坊内容挂载：
+ 
+@@ -141,9 +141,13 @@
+     -mod="…\workshop\content\221100\1559212036;…\workshop\content\221100\1564026768" \
+-    -name=Survivor -connect=203.0.113.7:2302 -password=hunter2 -nosplash -noPause
++    -name=Survivor -nosplash -noPause
+ ```
+ 
+-**直连方式**——跳过 Steam 客户端，直接起游戏（省内存，但要求游戏已激活）：
++注意：`steam.exe -applaunch 221100` 会交给 DayZ 的官方启动器处理，官方启动器会忽略 `-connect` 等连接参数，只显示自己的窗口 —— 所以 Steam 方式不用于加入服务器。
++
++**加入服务器（始终直连）**——无论参数页选的是哪种方式，所有「加入服务器」入口都会直接启动游戏程序，不经过 Steam 或官方启动器；安装目录存在 `DayZ_BE.exe` 时优先用它（BattlEye shim），否则用 `DayZ_x64.exe`：
+ 
+ ```
+-"C:\…\steamapps\common\DayZ\DayZ_x64.exe" -mod=… -connect=… -name=…
++"C:\…\steamapps\common\DayZ\DayZ_BE.exe" \
++    -mod=…\workshop\content\221100\1559212036;… \
++    -name=Survivor -connect=203.0.113.7 -port=2302 -password=hunter2 -nosplash -noPause
+ ```
+@@ -297,3 +301,3 @@
+ ```
+-steamcmd +login anonymous \
++steamcmd +login <拥有 DayZ 的 Steam 账号> <密码> [Steam 令牌验证码] \
+          +force_install_dir <Steam 库根> \
+@@ -303,2 +307,4 @@
+ 
++DayZ（App 221100）的工坊物品**通常不接受匿名登录**：`+login anonymous` 下载会立刻得到 `ERROR! Download item <id> failed (Failure).`。必须使用拥有 DayZ 的 Steam 账号；若账号启用了 Steam 令牌，还要把当前的一次性验证码作为 `+login` 的第三个参数传入。设置页会保存账号和密码（与 Web API 密钥一样是明文 `config.json`，且命令行预览/日志会脱敏），Steam 令牌验证码只保留在内存中，每次下载结束自动清空。
++
+ 下载结果落在 `<Steam 库根>/steamapps/workshop/content/221100/<id>`，与 Steam 客户端订阅后的位置完全一致，DayZ 照常识别。`steamcmd.rs` 负责：
+@@ -307,7 +313,8 @@
+ - **设置里填的路径怎么认**：`clean_configured_path()` 先做清理——去掉首尾空白、去掉资源管理器「复制文件地址」带上的引号、剥掉 `\\?\` 长路径前缀、把 `~` 展开为用户主目录；`probe_program()` 再判断它是什么：文件且名字以 `steamcmd` 开头（Windows：`steamcmd.exe`/`.bat`/`.cmd`；其它平台：`steamcmd.sh`/`steamcmd`）→ 直接用；是文件夹 → 先在文件夹本身找，再向下找一层 `steamcmd/`、`SteamCMD/`、`steamcmd_unix/`（适配官方 zip 解压后多一层目录的结构）。找不到时返回具体的中文原因（路径为空 / 路径不存在 / 不是 SteamCMD / 文件夹里没有），设置页点「检测」会把原因透出来，提示可以填 `steamcmd.exe` 本身，也可以只填它所在的文件夹。保存设置时 `Config::normalize()` 会把清理后的路径写回配置。
+-- **命令构造**：`+login anonymous|用户名`、`+force_install_dir`（从工坊缓存路径向上找到 `steamapps` 的父目录）、每个 id 一组 `+workshop_download_item 221100 <id>`、结尾 `+quit`。
++- **命令构造**：`+login anonymous|用户名 [密码 [Steam 令牌]]`（匿名字段绝不会带密码）、`+force_install_dir`（从工坊缓存路径向上找到 `steamapps` 的父目录）、每个 id 一组 `+workshop_download_item 221100 <id>`、结尾 `+quit`。预览与日志使用脱敏参数（`<密码>`、`<Steam 令牌>`）。
++- **失败重试**：命名账号批量下载后仍有失败项时，先把 `<Steam 库根>/steamapps/workshop/appworkshop_221100.acf` 备份为 `.acf.bak`，再对每个失败 id 单独运行一次 `+workshop_download_item 221100 <id> validate`；匿名登录不做无意义的重试。
+ - **输出解析**：`Success. Downloaded item <id> to "..."` → 成功；`already up to date` → 已是最新；`ERROR! Download item <id> failed` / `No subscription` → 失败并保留原因；无结论行 → 未知。id 用数字边界匹配，避免 `5` 命中 `1559212036`。
+-- **失败诊断**：`explain_failure()` 把 `ld-linux.so.2` 缺失翻译成"装 `lib32gcc-s1`/`libc6:i386`"，登录失败、限流也各有对应文案。
++- **失败诊断**：`explain_failure()` 把 `ld-linux.so.2` 缺失翻译成"装 `lib32gcc-s1`/`libc6:i386`"，并为匿名失败、密码错误、Steam 令牌、限流、无订阅、普通 `failed (Failure)` 给出中文指引。
+ 
+-UI 侧：详情页「所需模组」逐条显示状态 + 大小 + 更新时间 + 工坊按钮；顶部按钮「下载/补齐 N 个模组」触发下载，完成后自动重扫并刷新。设置页「模组下载（SteamCMD）」提供路径、登录方式、是否显示工坊信息、是否自动补齐（默认关闭，避免未授权写盘），以及一键「检测」。
++UI 侧：详情页「所需模组」逐条显示状态 + 大小 + 更新时间 + 工坊按钮；顶部按钮「下载/补齐 N 个模组」触发下载，完成后自动重扫并刷新。设置页「模组下载（SteamCMD）」提供路径、SteamCMD 账号、密码、一次性 Steam 令牌验证码、是否显示工坊信息、是否自动补齐（默认关闭，避免未授权写盘），以及一键「检测」。
+ 
+@@ -330,3 +337,3 @@
+ - 起因在服务器侧：很多 DayZ 服的 `A2S_INFO` 没有上报正确的 app id（常见是 `0`），Steam 的链接分发逻辑便判定「app id 无效」。
+-- 本项目因此**不提供**「Steam 连接」按钮，也**不推荐**任何 `steam://connect` 路径；所有加入入口都走 `steam.exe -applaunch 221100 -connect=<host> -port=<port>`（或直连 `DayZ_x64.exe`），不经过 Steam 的链接分发。
++- 本项目因此**不提供**「Steam 连接」按钮，也**不推荐**任何 `steam://connect` 路径；所有「加入服务器」入口都直接运行 `DayZ_BE.exe`（优先）或 `DayZ_x64.exe` 并附上 `-connect=<host> -port=<port>`，既不经过 Steam 的链接分发，也不经过会忽略连接参数的 `steam.exe -applaunch 221100`。
+ - 诊断信息：`ServerInfo` 保留了 UDP 查询得到的 `reported_app_id` / `reported_game_id`（`Web API` / 社区 API 行没有这两个字段，为 `None`）。详情页在服务器上报的 app id 既不是 `221100` 也不是 `1024020` 时显示「上报的 App ID：未上报（A2S 为 0）」或「异常」，并提示改用「加入服务器」按钮。
+@@ -337,3 +344,3 @@
+ ```
+-cargo test -p dayz-core      # 91 passed
++cargo test -p dayz-core      # 99 passed
+ cargo test -p dayz-ui --test smoke  # 3 passed（无头渲染全部 6 个 tab）
+@@ -360,3 +367,3 @@
+ 4. **「自动订阅」不是真的调用 Steam 订阅接口**，而是用官方 SteamCMD 下载到工坊缓存目录（见 §7.5）。原因：`SubscribePublishedFile` 需要发行商密钥、`SubscribeItem` 只能在游戏进程内调用，第三方程序无法伪造。因此：下载后 Steam 客户端不会把该物品显示为「已订阅」，但 DayZ 能正常加载；卸载/取消订阅仍需在 Steam 客户端操作。此外 SteamCMD 下载要求本机已安装 SteamCMD，Linux 还需 32 位运行库（`lib32gcc-s1`、`libc6:i386`）。
+-5. **SteamCMD 下载路径未在真机验证**：开发沙箱无法运行 SteamCMD（缺 32 位 loader），命令拼装与输出解析有单测覆盖，实际下载只在具备 SteamCMD 的机器上才可验证。
++5. **SteamCMD 下载路径未在真机验证**：开发沙箱无法运行 SteamCMD（缺 32 位 loader；Windows 实机也未在本环境运行），命令拼装、登录参数、脱敏、缓存备份与输出解析有单测覆盖。DayZ 工坊下载需要拥有游戏的账号这一点来自公开的 SteamCMD 使用经验（Valve 未发布逐游戏的白名单文档）；如果你已填写账号密码仍失败，请把 SteamCMD 的完整输出反馈出来，并可用列表里的「工坊」按钮在 Steam 客户端手动订阅作为兜底。**加入服务器改为直连 `DayZ_BE.exe` / `DayZ_x64.exe` 同样未在真实 Windows 上验证**，但不再经过官方启动器这一点是由 `steam.exe -applaunch` 的已知行为决定的。
+ 6. 只有当社区 API 未收录该服务器、且它不回 `A2S_RULES` 时，启动器才无法得知所需模组；此时不猜测、不自动下载。
+@@ -373,6 +380,6 @@
+ 
+-A native DayZ launcher written in Rust with [egui](https://github.com/emilk/egui) — no Electron, no webview. It scans Steam libraries for DayZ, pulls the server list from `IGameServersService/GetServerList/v1` on the Steam Web API (`community.steam-api.com`) or, without any key, from the community DayZ SA Launcher API (`https://dayzsalauncher.com/api/v1/launcher/servers/dayz`, which also carries each server's mod list so no A2S round-trip is needed); A2S_INFO/A2S_RULES remain as the fallback for addresses the community API does not know, reconciles it with locally installed Workshop items, and launches the game through `steam -applaunch 221100` (or directly) with the right `-mod=`, `-connect=`, `-name=` and graphics/logging flags.
++A native DayZ launcher written in Rust with [egui](https://github.com/emilk/egui) — no Electron, no webview. It scans Steam libraries for DayZ, pulls the server list from `IGameServersService/GetServerList/v1` on the Steam Web API (`community.steam-api.com`) or, without any key, from the community DayZ SA Launcher API (`https://dayzsalauncher.com/api/v1/launcher/servers/dayz`, which also carries each server's mod list so no A2S round-trip is needed); A2S_INFO/A2S_RULES remain as the fallback for addresses the community API does not know, reconciles it with locally installed Workshop items, and launches the game with the right `-mod=`, `-connect=`, `-name=` and graphics/logging flags: a plain "Play" goes through `steam -applaunch 221100` unless you pick direct launch, while **joining a server always runs `DayZ_BE.exe`/`DayZ_x64.exe` directly**, because Steam hands `-applaunch` to the official launcher, which drops `-connect`/`-port`. Mismatched mods are listed in a dialog before joining, with local install state, update detection and a one-click download/update button.
+ 
+ ```bash
+-cargo test                     # 85 core tests + headless UI smoke tests
++cargo test                     # 99 core tests + headless UI smoke tests
+ cargo run -p dayz-launcher     # GUI
+@@ -385,2 +392,2 @@
+ 
+-Known gaps: never run on Windows in this environment (registry lookup, `-applaunch`, BattlEye paths are implemented from documentation but untested on a real machine); no successful `GetServerList` call was possible here because no API key was available (the failure paths were verified against the live endpoint); and SteamCMD could not be executed in the sandbox (32-bit loader `ld-linux.so.2` is missing), so its command construction and output parsing are unit tested but a real download is unverified.
++Known gaps: never run on Windows in this environment (registry lookup, `-applaunch`, BattlEye paths are implemented from documentation but untested on a real machine); no successful `GetServerList` call was possible here because no API key was available (the failure paths were verified against the live endpoint); and SteamCMD could not be executed in the sandbox (32-bit loader `ld-linux.so.2` is missing), so its command construction, credential redaction, cache backup and output parsing are unit tested but a real download is unverified. DayZ Workshop items generally refuse anonymous SteamCMD logins, so the settings page takes a Steam account name, password and a one-time Steam Guard code (kept in memory only); on `Download item ... failed (Failure)` the launcher backs up `appworkshop_221100.acf` and retries each failed id once with `validate`, and the mod dialog's Workshop button remains the manual fallback. Direct launch when joining a server is likewise untested on real Windows, though the `-applaunch` behaviour it avoids is documented.
