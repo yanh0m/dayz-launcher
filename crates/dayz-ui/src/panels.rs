@@ -1003,7 +1003,7 @@ pub fn settings(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
     {
         let app_id = *app_id;
         let active = app.store.config.app_id == app_id;
-        versions = versions.child(pill(("game-version", index), *label, active).on_click(
+        versions = versions.child(pill(("game-version", index), label, active).on_click(
             cx.listener(move |this, _: &ClickEvent, _w, cx| {
                 this.store.config.app_id = app_id;
                 this.store.mark_dirty();

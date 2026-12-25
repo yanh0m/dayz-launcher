@@ -108,7 +108,7 @@ fn toolbar(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> Div {
     let mut maps = row().gap_1();
     for (index, (label, value)) in MAPS.iter().enumerate() {
         let value = (*value).to_string();
-        maps = maps.child(pill(("map", index), *label, app.filter.map == value).on_click(
+        maps = maps.child(pill(("map", index), label, app.filter.map == value).on_click(
             cx.listener(move |this, _: &ClickEvent, _w, cx| {
                 this.filter.map = value.clone();
                 this.rebuild_view();
