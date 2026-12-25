@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Native DayZ launcher (eframe shell around dayz-ui)"
+description = "Native DayZ launcher (GPUI Kit shell around dayz-ui)"
 
 [[bin]]
 name = "dayz-launcher"
@@ -13,4 +13,4 @@ path = "src/main.rs"
 [dependencies]
 dayz-core = { path = "../dayz-core" }
 dayz-ui = { path = "../dayz-ui" }
-eframe = { workspace = true }
+gpui-kit = "1.1"

@@ -1,40 +1,40 @@
 //! DayZ 启动器 —— 原生桌面外壳。
 //!
-//! All UI code lives in `dayz-ui`; this binary only creates the window, keeps
-//! the eframe loop alive and forwards frames to [`DayzApp`].
+//! All UI code lives in `dayz-ui`; this binary only opens the GPUI Kit window
+//! and hosts the [`DayzApp`] view.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use dayz_core::ConfigStore;
 use dayz_ui::DayzApp;
-use eframe::egui;
+use gpui_kit::*;
 
-struct Shell(DayzApp);
-
-impl eframe::App for Shell {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.0.update_ui(ctx);
-    }
-}
-
-fn main() -> eframe::Result<()> {
+fn main() {
     let store = ConfigStore::load();
     let width = store.config.window_width.clamp(960.0, 3840.0);
     let height = store.config.window_height.clamp(620.0, 2160.0);
 
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([width, height])
-            .with_min_inner_size([900.0, 600.0])
-            .with_title("DayZ 启动器"),
-        ..Default::default()
-    };
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
 
-    eframe::run_native(
-        "DayZ 启动器",
-        options,
-        Box::new(move |cc| {
-            Ok(Box::new(Shell(DayzApp::new(&cc.egui_ctx, store))) as Box<dyn eframe::App>)
-        }),
-    )
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(width), px(height)),
+                ))),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("DayZ 启动器".into()),
+                    ..Default::default()
+                }),
+                window_min_size: Some(size(px(900.), px(600.))),
+                ..Default::default()
+            };
+
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                cx.new(|cx| DayzApp::new(window, cx, store))
+            })
+            .detach_and_log_err(cx);
+        });
 }

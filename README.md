@@ -2,9 +2,9 @@
 
 一个用 **Rust** 编写的 DayZ 启动器，目标是与官方 DayZ Launcher 的功能对齐：扫描 Steam 库找到游戏、浏览并筛选服务器、查看服务器详情与模组、配置启动参数、一键连接服务器。
 
-界面用 **egui / eframe** 直接绘制（OpenGL），不是 Electron，也不是内嵌网页——单个原生二进制，冷启动不到一秒，内存占用几十 MB。
+界面用 **[GPUI](https://github.com/zed-industries/zed) + [gpui-kit](https://github.com/longbridge/gpui-kit)** 重绘（GPU 渲染），不是 Electron，也不是内嵌网页——单个原生二进制。
 
-**界面全中文**：标签页、按钮、表头、状态栏、提示与错误信息均为中文；中文依赖运行时探测到的系统字体（Windows 微软雅黑/黑体、macOS 苹方、Linux Noto CJK/文泉驿），找不到时会在状态栏明确提示而不是显示方块。
+**界面全中文**：标签页、按钮、表头、状态栏、提示与错误信息均为中文；中文由 gpui-kit 系统主题字体渲染（使用时自动回退到系统 CJK 字体）。
 
 ## 下载（Windows）
 
@@ -22,7 +22,7 @@ Windows 64 位版由 GitHub Actions 自动构建，发布在 [Releases](https://
 
 > 「加入服务器」确认弹窗：启动前先列出该服务器所需的创意工坊模组及本地状态（已安装 / 已停用 / 缺失）。
 
-> 以上截图取自 Linux 沙箱内实际运行的 GUI 二进制（Xvfb + llvmpipe 软件渲染，伪造的 Steam 目录树），新闻页是真实拉取的 Steam 新闻。截图里 `steam.sh`、`/tmp/fakesteam` 这种路径是沙箱环境所致，Windows 上会是 `steam.exe`。
+> 以上截图取自 egui 版本的 Linux 沙箱实机运行（Xvfb + llvmpipe 软件渲染，伪造的 Steam 目录树），新闻页是真实拉取的 Steam 新闻；界面已用 gpui-kit 重绘，布局与截图略有差异（沙箱无显示器，TODO 重拍）。截图里 `steam.sh`、`/tmp/fakesteam` 这种路径是沙箱环境所致，Windows 上会是 `steam.exe`。
 
 ## 1. 功能对齐情况
 
@@ -71,14 +71,14 @@ dayz-launcher/
 │   │   ├── news.rs     Steam 新闻
 │   │   ├── config.rs   配置模型与持久化
 │   │   └── util.rs     路径、Windows 参数转义
-│   ├── dayz-ui/        全部界面（只依赖 egui，无窗口/GL 依赖，可无头测试）
-│   ├── dayz-launcher/  eframe 窗口壳（main.rs，约 40 行）
+│   ├── dayz-ui/        全部界面（基于 gpui-kit 1.1 / GPUI 0.3，可无头测试）
+│   ├── dayz-launcher/  GPUI 窗口壳（main.rs，打开窗口并挂载 DayzApp）
 │   └── dayz-cli/       命令行版，覆盖全部功能，便于脚本化与排错
 ├── Cargo.toml          workspace
 └── README.md
 ```
 
-UI 与 eframe 壳分离是刻意设计：`dayz-ui` 只需要 `egui::Context`，因此可以在没有显示器、没有 OpenGL 的 CI 里做完整的渲染冒烟测试。
+UI 与窗口壳分离是刻意设计：`dayz-ui` 只依赖 gpui-kit 的 `App`/`Window`/`Context`，用 `gpui-kit` 的 `test-support` 特性（`#[gpui_kit::test]`）在没有显示器、没有 GPU 的 CI 里做渲染冒烟测试。
 
 ## 3. 构建
 
@@ -100,7 +100,7 @@ cargo run -p dayz-launcher       # 需要 X11/Wayland 与 OpenGL
 cargo run -p dayz-cli -- detect  # 命令行版
 ```
 
-依赖体积较大（eframe → winit/glow），磁盘紧张时把产物目录挪到别处：
+依赖体积较大（gpui-kit → gpui → wgpu/wayland/x11），磁盘紧张时把产物目录挪到别处：
 
 ```bash
 CARGO_TARGET_DIR=/tmp/dayz-build cargo build --release -p dayz-launcher
@@ -320,13 +320,7 @@ UI 侧：详情页「所需模组」逐条显示状态 + 大小 + 更新时间 +
 
 ### 7.6 中文字体从哪来
 
-egui 自带字体（Ubuntu-Light、Hack、NotoEmoji）不含 CJK 字形，直接把界面文字换成中文会全是方块。仓库里不放几 MB 的字体文件，而是在 `dayz-ui/src/fonts.rs` 里按平台探测系统字体：
-
-- Windows：`msyh.ttc` / `msyh.ttf` / `msyhl.ttc` / `simhei.ttf` / `simsun.ttc` / `Deng.ttf`
-- macOS：`PingFang.ttc` / `STHeiti Light.ttc` / `Arial Unicode.ttf`
-- Linux：Noto Sans CJK（`.ttc` 内取 SC 索引 2）、文泉驿微米黑/正黑、Droid Sans Fallback
-
-命中的字体作为 **fallback** 追加到 `Proportional` 与 `Monospace` 字体族的末尾，拉丁字母仍用 egui 自带字体，中文落到系统字体，两套字形不会打架。`DAYZ_LAUNCHER_FONT=/path/to/font.ttf[:index]` 可以强制指定；`设置 → 界面 → 中文字体` 会显示实际使用的文件，没找到时会提示汉字可能显示为方块。
+gpui-kit 把中文交给系统主题字体渲染（Windows 微软雅黑、macOS 苹方、Linux 上由 fontconfig 匹配的 Noto CJK / 文泉驿），因此 `dayz-ui` 不再需要自带的 `fonts.rs` 探测逻辑，仓库里也不放字体文件。旧版本的自定义字体探测已随迁移一并移除。
 
 ### 7.7 已知的官方缺陷
 
@@ -342,8 +336,8 @@ DayZ 1.30 起 `no3rd` 这个 keyword 的语义发生了反转（DZG-1327）。�
 ## 8. 测试与验证
 
 ```
-cargo test -p dayz-core      # 99 passed
-cargo test -p dayz-ui --test smoke  # 3 passed（无头渲染全部 6 个 tab）
+cargo test -p dayz-core             # 99 passed
+cargo test -p dayz-ui --test smoke  # 3 passed（gpui-kit 无头渲染 6 个 tab + 加入前弹窗）
 ```
 
 - **协议层**：`a2s.rs` / `rules.rs` / `query.rs` / `master.rs` 的编解码全部有字节级单测；`webapi.rs` 的 `GetServerList` JSON 解析、去重、URL 编码、HTML 错误页识别与 HTTP 状态码文案，以及 `directory.rs` 的多源选择与 A2S 合并策略，也都有单测；`query.rs` 里起了一个真实的回环 UDP 假服务器，走完 `challenge → info`、`challenge → rules → 模组列表` 全流程。`dzsa.rs` 用真实响应的结构做样本，覆盖服务器与模组解析、`ip:gamePort` 去重、按查询端口反查、vanilla 服务器（空模组但已确知）、未知地址、`status != 0` 与 HTML 错误页。
@@ -351,10 +345,10 @@ cargo test -p dayz-ui --test smoke  # 3 passed（无头渲染全部 6 个 tab）
 - **启动命令**：`launch.rs` 覆盖每种 flag、模组拼接、密码与直连、Windows 引号转义。
 - **SteamCMD 路径解析**：`steamcmd.rs` 单测（`resolves_folders_quotes_and_nested_zips`、`finding_respects_configured_path`）覆盖：填 exe、填所在文件夹、zip 解压后的嵌套目录、带引号的路径、`\\?\` 前缀都解析到同一个可执行文件；空文件夹、不存在的路径、名字不是 steamcmd 的文件分别给出对应的中文原因。
 - **模组更新判定**：`modlist.rs` 单测覆盖「本地较旧 → 需更新 / 时间戳相同 → 最新 / 本地时间戳未知 → 不误报」；`mods.rs` 单测覆盖 `appworkshop_221100.acf` 解析与「清单时间戳优先于目录 mtime」。
-- **界面**：`crates/dayz-ui/tests/smoke.rs` 在无显示器环境下用 `egui::Context::run` 渲染全部页面（含空列表、有列表、过滤面板、加入前模组弹窗），保证 UI 代码不会 panic。
+- **界面**：`crates/dayz-ui/tests/smoke.rs` 用 gpui-kit 的 `#[gpui_kit::test]` 在无显示器环境下真实构建窗口视图并绘制全部页面（6 个 tab、空/有列表、加入前模组弹窗），保证 UI 代码不会 panic。
 - **服务器 app id 诊断**：`server.rs` 的单测覆盖 `reported_app_id_ok()` 对 `221100` / `1024020` / `0`（未上报）与异常值的判定，供详情页的「上报的 App ID」行使用。
 - **端到端**：`dayz-cli` 在伪造的 Steam 树上实测 `detect` / `mods` / `launch --dry-run`，输出与预期命令行一致。
-- **真机 GUI 冒烟**：`cargo build -p dayz-launcher` 链接出可执行文件后，在 Xvfb + Mesa llvmpipe 下真实启动（首次启动需要 `libxkbcommon-x11.so` 与 `libxcb-xkb.so.1`，可由 winit 的 xkb 路径加载），用 XTest 依次点开 6 个标签页，进程存活无 panic，截图见上。状态栏显示 `DayZ 版本：16442330　模组 1 个 · 共 46 B`，与伪造的 `appmanifest` 一致；六页中文文案渲染正常，字体来自 `/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc`（设置页可见）。无 key 状态点「获取服务器列表」，状态栏右侧给出中文的可操作提示，而不是空白页。
+- **真机 GUI 冒烟（egui 时期）**：`cargo build -p dayz-launcher` 链接出可执行文件后，在 Xvfb + Mesa llvmpipe 下真实启动，用 XTest 依次点开 6 个标签页，进程存活无 panic，截图见上。**gpui-kit 版本在无显示器的沙箱里只做了编译与无头绘制测试（`cargo test -p dayz-ui`），未做真实 GPU 渲染截图。**状态栏显示 `DayZ 版本：16442330　模组 1 个 · 共 46 B`，与伪造的 `appmanifest` 一致；六页中文文案渲染正常，字体来自 `/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc`（设置页可见）。无 key 状态点「获取服务器列表」，状态栏右侧给出中文的可操作提示，而不是空白页。
 - **模组元数据与下载**：`workshop.rs` 的 `GetPublishedFileDetails` 解析、去重分批、缓存命中/未命中与空请求短路；`modlist.rs` 的状态合并（已装/停用/缺失）、名称回退链（API 标题 → rules 名 → 本地名）、`-mod=` 只取已启用；`steamcmd.rs` 的命令构造（匿名/具名登录、`force_install_dir` 推导、`+quit` 结尾）、输出解析（成功/已最新/失败/未知、数字边界匹配）、32 位运行库缺失诊断。真实网络已验证该接口：`1559212036` 返回 `result=1`、`title="CF"`、`file_size=538560`、`time_updated=1791897978`；不存在的 id 返回 `result=9` 且无标题，与解析逻辑一致。
 - **SteamCMD 未实跑**：沙箱缺 32 位运行库（`/lib/ld-linux.so.2` 不存在，`linux32/steamcmd` 报 `cannot execute: required file not found`），因此下载流程只做了命令构造与输出解析的单测，真机下载需你在装有 SteamCMD 的机器上验证。
 - **真实网络**：DZSA 社区 API 实测可用（见 §7.1、§9 第 3 条）；`ureq` 的 `Response::into_string()` 有 10 MB 上限而目录约 15 MB，所以 `dzsa.rs` 用 `into_reader()` 流式读完再解析，并对「读完 body 前超时」同样重试；`ISteamNews` 接口实测可用，GUI 的 News 页与 `dayz news` 都拿到了 2026-12 的真实新闻条目（最新一条为 2026-12-03 的 “Brace for the Cold Sale!”，共 7 条），下面的 News 截图就是这一页；沙箱出站网络时好时坏，请求失败时启动器会在状态栏给出可读的网络错误而不是空白页。`IGameServersService/GetServerList/v1` 也真实联通：无 key 时给出「未配置 key + 申请链接」的可操作提示；用假 key 时 Steam 真的回了 `HTTP 403 Forbidden`，启动器把它翻译成「检查这个 key」，而不是抛栈或空白页。本沙箱内 `hl2master.steampowered.com` 不解析、UDP 出站被阻断，所以主服务器与 A2S 只做了协议层与回环测试。
@@ -368,7 +362,7 @@ cargo test -p dayz-ui --test smoke  # 3 passed（无头渲染全部 6 个 tab）
 5. **SteamCMD 下载路径未在真机验证**：开发沙箱无法运行 SteamCMD（缺 32 位 loader；Windows 实机也未在本环境运行），命令拼装、登录参数、脱敏、缓存备份与输出解析有单测覆盖。DayZ 工坊下载需要拥有游戏的账号这一点来自公开的 SteamCMD 使用经验（Valve 未发布逐游戏的白名单文档）；如果你已填写账号密码仍失败，请把 SteamCMD 的完整输出反馈出来，并可用列表里的「工坊」按钮在 Steam 客户端手动订阅作为兜底。**加入服务器改为直连 `DayZ_BE.exe` / `DayZ_x64.exe` 同样未在真实 Windows 上验证**，但不再经过官方启动器这一点是由 `steam.exe -applaunch` 的已知行为决定的。
 6. 只有当社区 API 未收录该服务器、且它不回 `A2S_RULES` 时，启动器才无法得知所需模组；此时不猜测、不自动下载。
 7. **不做服务器端功能**（开服、RCON 管理），也不修改游戏文件与 BattlEye。
-8. 服务器列表按需渲染：表格用 `ScrollArea::show_rows` 只绘制可见行，因此不再有「最多显示 1500 条」的硬截断，只有 GPU 与滚动流畅度的自然上限。
+8. 服务器列表按需渲染：表格用 gpui 的 `v_virtual_list` 只绘制可见行，因此不再有「最多显示 1500 条」的硬截断，只有 GPU 与滚动流畅度的自然上限。
 
 ## 10. 许可证
 
@@ -378,7 +372,7 @@ MIT，见 [LICENSE](LICENSE)。
 
 ## English summary
 
-A native DayZ launcher written in Rust with [egui](https://github.com/emilk/egui) — no Electron, no webview. It scans Steam libraries for DayZ, pulls the server list from `IGameServersService/GetServerList/v1` on the Steam Web API (`community.steam-api.com`) or, without any key, from the community DayZ SA Launcher API (`https://dayzsalauncher.com/api/v1/launcher/servers/dayz`, which also carries each server's mod list so no A2S round-trip is needed); A2S_INFO/A2S_RULES remain as the fallback for addresses the community API does not know, reconciles it with locally installed Workshop items, and launches the game with the right `-mod=`, `-connect=`, `-name=` and graphics/logging flags: a plain "Play" goes through `steam -applaunch 221100` unless you pick direct launch, while **joining a server always runs `DayZ_BE.exe`/`DayZ_x64.exe` directly**, because Steam hands `-applaunch` to the official launcher, which drops `-connect`/`-port`. Mismatched mods are listed in a dialog before joining, with local install state, update detection and a one-click download/update button.
+A native DayZ launcher written in Rust with [gpui-kit](https://github.com/longbridge/gpui-kit) (GPUI 0.3) — no Electron, no webview. It scans Steam libraries for DayZ, pulls the server list from `IGameServersService/GetServerList/v1` on the Steam Web API (`community.steam-api.com`) or, without any key, from the community DayZ SA Launcher API (`https://dayzsalauncher.com/api/v1/launcher/servers/dayz`, which also carries each server's mod list so no A2S round-trip is needed); A2S_INFO/A2S_RULES remain as the fallback for addresses the community API does not know, reconciles it with locally installed Workshop items, and launches the game with the right `-mod=`, `-connect=`, `-name=` and graphics/logging flags: a plain "Play" goes through `steam -applaunch 221100` unless you pick direct launch, while **joining a server always runs `DayZ_BE.exe`/`DayZ_x64.exe` directly**, because Steam hands `-applaunch` to the official launcher, which drops `-connect`/`-port`. Mismatched mods are listed in a dialog before joining, with local install state, update detection and a one-click download/update button.
 
 ```bash
 cargo test                     # 99 core tests + headless UI smoke tests

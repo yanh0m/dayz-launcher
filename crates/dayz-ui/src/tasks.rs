@@ -1,8 +1,8 @@
 //! Background work for the launcher UI.
 //!
 //! Every network or disk scan runs on its own thread; the UI thread only
-//! drains [`Msg`] values. Each worker holds a clone of the `egui::Context` and
-//! calls `request_repaint()`, so the window never blocks on a slow server.
+//! drains [`Msg`] values on a short timer, so the window never blocks on a
+//! slow server.
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
@@ -94,15 +94,11 @@ impl Worker {
     }
 }
 
-fn spawn<F>(ctx: &egui::Context, job: F)
+fn spawn<F>(job: F)
 where
     F: FnOnce() + Send + 'static,
 {
-    let ctx = ctx.clone();
-    thread::spawn(move || {
-        job();
-        ctx.request_repaint();
-    });
+    thread::spawn(job);
 }
 
 /// Ask Steam for the server list, then refresh a slice of it over UDP.
@@ -110,8 +106,8 @@ where
 /// With a Web API key the list already carries names, maps and player counts,
 /// so the UI gets usable rows immediately (`Msg::Directory`) and the UDP sweep
 /// only measures ping and picks up changes (`Msg::BatchItem`).
-pub fn refresh_servers(ctx: &egui::Context, tx: Sender<Msg>, request: BrowserRequest) {
-    spawn(ctx, move || {
+pub fn refresh_servers(tx: Sender<Msg>, request: BrowserRequest) {
+    spawn(move || {
         let master = MasterClient::new();
         let directory = match fetch_directory(
             request.app_id,
@@ -188,8 +184,8 @@ fn sort_servers_local(servers: &mut [ServerInfo], key: SortKey, desc: bool) {
 /// One ~14 MB request gives every published server its name, player count and
 /// mod list, so the details panel and the mod list no longer depend on the
 /// server answering `A2S_RULES`.
-pub fn load_dzsa(ctx: &egui::Context, tx: Sender<Msg>, timeout: Duration) {
-    spawn(ctx, move || {
+pub fn load_dzsa(tx: Sender<Msg>, timeout: Duration) {
+    spawn(move || {
         let mut client = DzsaClient::new();
         client.timeout = timeout.max(Duration::from_secs(20));
         let result = client.fetch();
@@ -201,12 +197,11 @@ pub fn load_dzsa(ctx: &egui::Context, tx: Sender<Msg>, timeout: Duration) {
 
 /// Query one server with rules (`A2S_RULES`) so the mod list is available.
 pub fn load_details(
-    ctx: &egui::Context,
     tx: Sender<Msg>,
     addr: ServerAddr,
     timeout: Duration,
 ) {
-    spawn(ctx, move || {
+    spawn(move || {
         let opts = QueryOptions {
             timeout,
             attempts: 2,
@@ -219,12 +214,11 @@ pub fn load_details(
 }
 
 pub fn scan_mods(
-    ctx: &egui::Context,
     tx: Sender<Msg>,
     install: GameInstall,
     settings: ModSettings,
 ) {
-    spawn(ctx, move || {
+    spawn(move || {
         let library = ModLibrary::scan(&install, &settings);
         let _ = tx.send(Msg::Mods(Box::new(library)));
     });
@@ -232,8 +226,8 @@ pub fn scan_mods(
 
 /// Ask `IGameServersService/GetServerList/v1` for one page and report how many
 /// servers the key can see. Used by the "Test" button in Settings.
-pub fn test_web_api(ctx: &egui::Context, tx: Sender<Msg>, client: WebApiClient, app_id: u32) {
-    spawn(ctx, move || {
+pub fn test_web_api(tx: Sender<Msg>, client: WebApiClient, app_id: u32) {
+    spawn(move || {
         let mut client = client;
         client.limit = 100;
         client.attempts = 2;
@@ -251,8 +245,8 @@ pub fn test_web_api(ctx: &egui::Context, tx: Sender<Msg>, client: WebApiClient, 
     });
 }
 
-pub fn load_news(ctx: &egui::Context, tx: Sender<Msg>) {
-    spawn(ctx, move || {
+pub fn load_news(tx: Sender<Msg>) {
+    spawn(move || {
         let result = NewsClient::new().fetch();
         let _ = tx.send(Msg::News(result.map_err(|e| e.to_string())));
     });
@@ -261,11 +255,11 @@ pub fn load_news(ctx: &egui::Context, tx: Sender<Msg>) {
 /// Fetch Workshop metadata (title, size, update time, preview) for `ids`.
 ///
 /// Runs without a Web API key: `GetPublishedFileDetails` is public.
-pub fn load_mod_meta(ctx: &egui::Context, tx: Sender<Msg>, ids: Vec<u64>) {
+pub fn load_mod_meta(tx: Sender<Msg>, ids: Vec<u64>) {
     if ids.is_empty() {
         return;
     }
-    spawn(ctx, move || {
+    spawn(move || {
         let client = WorkshopClient::new();
         let items = client.details(&ids).map_err(|e| e.to_string());
         let _ = tx.send(Msg::ModMeta { ids, items });
@@ -273,11 +267,11 @@ pub fn load_mod_meta(ctx: &egui::Context, tx: Sender<Msg>, ids: Vec<u64>) {
 }
 
 /// Download Workshop items with SteamCMD. Blocks until SteamCMD exits.
-pub fn download_mods(ctx: &egui::Context, tx: Sender<Msg>, cmd: SteamCmd, ids: Vec<u64>) {
+pub fn download_mods(tx: Sender<Msg>, cmd: SteamCmd, ids: Vec<u64>) {
     if ids.is_empty() {
         return;
     }
-    spawn(ctx, move || {
+    spawn(move || {
         let result = cmd
             .download(&ids)
             .map(Box::new)
@@ -288,12 +282,11 @@ pub fn download_mods(ctx: &egui::Context, tx: Sender<Msg>, cmd: SteamCmd, ids: V
 
 /// Report which SteamCMD would be used and where the mods land.
 pub fn check_steamcmd(
-    ctx: &egui::Context,
     tx: Sender<Msg>,
     configured: Option<std::path::PathBuf>,
     workshop_dir: Option<std::path::PathBuf>,
 ) {
-    spawn(ctx, move || {
+    spawn(move || {
         let result = SteamCmd::detect(configured.as_deref(), workshop_dir)
             .map(|cmd| {
                 format!(
