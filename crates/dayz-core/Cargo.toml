@@ -10,3 +10,7 @@ description = "Core library for a native DayZ launcher: Steam detection, A2S que
 serde = { workspace = true }
 serde_json = { workspace = true }
 ureq = { workspace = true }
+# Steamworks SDK bridge: subscribes/downloads Workshop items through the local
+# Steam client instead of shelling out to steamcmd.
+bevy_app = { version = "0.18", default-features = false, features = ["std"] }
+bevy-steamworks = "0.16"

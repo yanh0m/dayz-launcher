@@ -16,7 +16,6 @@ use dayz_core::news::{NewsClient, NewsItem};
 use dayz_core::query::{query_server, QueryOptions};
 use dayz_core::server::{ServerAddr, ServerFilter, ServerInfo, SortKey};
 use dayz_core::steam::GameInstall;
-use dayz_core::steamcmd::{DownloadReport, SteamCmd};
 use dayz_core::webapi::{ServerSource, WebApiClient};
 use dayz_core::workshop::{WorkshopClient, WorkshopItem};
 
@@ -60,13 +59,6 @@ pub enum Msg {
         ids: Vec<u64>,
         items: Result<Vec<WorkshopItem>, String>,
     },
-    /// SteamCMD finished (or failed to start).
-    ModDownload {
-        ids: Vec<u64>,
-        result: Result<Box<DownloadReport>, String>,
-    },
-    /// SteamCMD discovery result for the Settings tab.
-    SteamCmdCheck(Result<String, String>),
 }
 
 pub struct Worker {
@@ -263,39 +255,5 @@ pub fn load_mod_meta(tx: Sender<Msg>, ids: Vec<u64>) {
         let client = WorkshopClient::new();
         let items = client.details(&ids).map_err(|e| e.to_string());
         let _ = tx.send(Msg::ModMeta { ids, items });
-    });
-}
-
-/// Download Workshop items with SteamCMD. Blocks until SteamCMD exits.
-pub fn download_mods(tx: Sender<Msg>, cmd: SteamCmd, ids: Vec<u64>) {
-    if ids.is_empty() {
-        return;
-    }
-    spawn(move || {
-        let result = cmd
-            .download(&ids)
-            .map(Box::new)
-            .map_err(|e| e.to_string());
-        let _ = tx.send(Msg::ModDownload { ids, result });
-    });
-}
-
-/// Report which SteamCMD would be used and where the mods land.
-pub fn check_steamcmd(
-    tx: Sender<Msg>,
-    configured: Option<std::path::PathBuf>,
-    workshop_dir: Option<std::path::PathBuf>,
-) {
-    spawn(move || {
-        let result = SteamCmd::detect(configured.as_deref(), workshop_dir)
-            .map(|cmd| {
-                format!(
-                    "已找到 SteamCMD：{}\n下载目录：{}",
-                    cmd.program.display(),
-                    cmd.workshop_dir.display()
-                )
-            })
-            .map_err(|e| e.to_string());
-        let _ = tx.send(Msg::SteamCmdCheck(result));
     });
 }

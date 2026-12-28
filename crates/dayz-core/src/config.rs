@@ -12,7 +12,6 @@ use crate::error::{Error, Result};
 use crate::launch::{LaunchFlags, LaunchMethod};
 use crate::mods::ModSettings;
 use crate::server::{ServerAddr, ServerFilter, SortKey};
-use crate::steamcmd;
 use crate::util;
 use crate::webapi::{self, ServerSource};
 
@@ -74,18 +73,10 @@ pub struct Config {
     pub web_api_limit: u32,
     pub news_enabled: bool,
     pub close_on_launch: bool,
-    /// Path to `steamcmd` / `steamcmd.exe`; empty = auto detect
-    /// (`STEAMCMD_PATH`, `PATH`, common install dirs).
-    pub steamcmd_path: String,
-    /// SteamCMD login used for Workshop downloads. Empty = `anonymous`.
-    pub steamcmd_login: String,
-    /// SteamCMD password for a named login. DayZ Workshop items normally
-    /// require an account that owns the game, so anonymous downloads often
-    /// fail. Stored in plain text like the Web API key; never shown in logs.
-    pub steamcmd_password: String,
-    /// When enabled, selecting a server that misses mods starts a SteamCMD
-    /// download automatically (once per server per session). Off by default so
-    /// the launcher never writes to the Workshop cache unasked.
+    /// When enabled, selecting a server that misses mods subscribes and
+    /// downloads them through the local Steam client automatically (once per
+    /// server per session). Off by default so the launcher never touches the
+    /// Workshop subscriptions unasked.
     pub auto_fetch_mods: bool,
     /// Show Workshop metadata (size, update time) in the mod list.
     pub mod_metadata_enabled: bool,
@@ -121,9 +112,6 @@ impl Default for Config {
             web_api_limit: WEB_API_LIMIT_DEFAULT,
             news_enabled: true,
             close_on_launch: false,
-            steamcmd_path: String::new(),
-            steamcmd_login: String::new(),
-            steamcmd_password: String::new(),
             auto_fetch_mods: false,
             mod_metadata_enabled: true,
             last_server: None,
@@ -209,12 +197,6 @@ impl Config {
         self.web_api_limit = self
             .web_api_limit
             .clamp(WEB_API_LIMIT_MIN, WEB_API_LIMIT_MAX);
-        self.steamcmd_path = steamcmd::clean_configured_path(&self.steamcmd_path)
-            .to_string_lossy()
-            .to_string();
-        self.steamcmd_login = self.steamcmd_login.trim().to_string();
-        // The password is intentionally not trimmed: leading/trailing spaces
-        // can be part of a real password.
         self.window_width = self.window_width.clamp(900.0, 3840.0);
         self.window_height = self.window_height.clamp(600.0, 2160.0);
         self.ui_scale = if self.ui_scale.is_finite() {
@@ -247,26 +229,6 @@ impl Config {
             (self.query_timeout_ms * 4).clamp(4_000, 30_000),
         );
         Some(client)
-    }
-
-    /// Configured SteamCMD path, cleaned up (trimmed, quotes removed, `~`
-    /// expanded); `None` when the user left it empty.
-    pub fn steamcmd_configured_path(&self) -> Option<PathBuf> {
-        let text = self.steamcmd_path.trim();
-        if text.is_empty() {
-            return None;
-        }
-        let cleaned = steamcmd::clean_configured_path(text);
-        (!cleaned.as_os_str().is_empty()).then_some(cleaned)
-    }
-
-    /// SteamCMD downloader for the current settings (needs a game install).
-    pub fn steamcmd(&self, workshop_dir: Option<PathBuf>) -> Result<steamcmd::SteamCmd> {
-        let configured = self.steamcmd_configured_path();
-        let cmd = steamcmd::SteamCmd::detect(configured.as_deref(), workshop_dir)?;
-        Ok(cmd
-            .with_login(self.steamcmd_login.clone())
-            .with_password(self.steamcmd_password.clone()))
     }
 
     pub fn is_favorite(&self, addr: &ServerAddr) -> bool {

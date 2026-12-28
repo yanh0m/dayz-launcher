@@ -14,7 +14,7 @@
 //! entries carry the advertised name, map, player counts, version, tags and —
 //! crucially — `mods[]` as `{ "name": … , "steamWorkshopId": … }`. That map is
 //! exactly what [`crate::modlist`] needs, so the launcher can build a complete
-//! mod list (with SteamCMD download links) without a single UDP packet.
+//! mod list (with Workshop ids) without a single UDP packet.
 //!
 //! This is a *third party* community service: it is not run by Bohemia and it
 //! only knows servers that submitted themselves to it. When an address is

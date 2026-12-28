@@ -549,8 +549,8 @@ fn cmd_mods_for_server(env: &Env, addr: &str, args: &[String]) -> Result<(), Str
         println!("{json}");
     }
     if args.iter().any(|a| a == "--download") {
-        // Updating an outdated copy is the same SteamCMD call as downloading
-        // a missing one, so --download covers both.
+        // Updating an outdated copy is the same Steam subscribe/download call as
+        // fetching a missing one, so --download covers both.
         let mut ids = list.to_download();
         ids.extend(list.to_update());
         ids.sort_unstable();
@@ -560,7 +560,7 @@ fn cmd_mods_for_server(env: &Env, addr: &str, args: &[String]) -> Result<(), Str
     Ok(())
 }
 
-/// `dayz mods download <id...>` — Workshop download through SteamCMD.
+/// `dayz mods download <id...>` — Workshop subscribe/download through the local Steam client.
 fn cmd_mods_download(env: &Env, args: &[String]) -> Result<(), String> {
     let ids: Vec<u64> = args
         .iter()
@@ -573,36 +573,136 @@ fn cmd_mods_download(env: &Env, args: &[String]) -> Result<(), String> {
     download_mods(env, &ids)
 }
 
+/// Subscribe and download Workshop items through the local Steam client
+/// (Steamworks SDK / `bevy_steamworks`). Blocks until every item is installed,
+/// Steam refuses it twice, or the 45 minute timeout expires.
 fn download_mods(env: &Env, ids: &[u64]) -> Result<(), String> {
+    let mut ids: Vec<u64> = ids.iter().copied().filter(|id| *id > 0).collect();
+    ids.sort_unstable();
+    ids.dedup();
     if ids.is_empty() {
         println!("Nothing to download: every required mod is installed.");
         return Ok(());
     }
-    let install = env
-        .install
-        .clone()
-        .ok_or("DayZ is not installed (run `dayz detect`)")?;
-    let cmd = env
-        .config
-        .config
-        .steamcmd(Some(install.workshop_dir()))
-        .map_err(|e| e.to_string())?;
-    println!("Running: {}", cmd.command_line(ids));
-    let report = cmd.download(ids).map_err(|e| e.to_string())?;
-    for result in &report.results {
-        match &result.outcome {
-            dayz_core::steamcmd::DownloadOutcome::Failed(reason) => {
-                println!("  {} FAILED: {}", result.id, reason)
-            }
-            other => println!("  {} {}", result.id, other.label()),
+
+    println!("Connecting to the local Steam client through the Steamworks SDK...");
+    let mut ugc = dayz_core::SteamUgc::init(env.config.config.app_id)
+        .map_err(|e| format!("Steamworks: {e}"))?;
+    ugc.pump();
+    match ugc.account_id() {
+        Some(account) => println!(
+            "Steam account {account} ({} Workshop subscriptions)",
+            ugc.subscribed_count()
+        ),
+        None => println!("Steam did not report a logged-in account; continuing anyway."),
+    }
+
+    let report = ugc.ensure(&ids);
+    for id in &report.subscribed {
+        println!("  {id} subscribed");
+    }
+    for id in &report.downloading {
+        println!("  {id} downloading");
+    }
+    for id in &report.ready {
+        println!("  {id} already installed");
+    }
+    for id in &report.refused {
+        println!("  {id} refused by Steam");
+    }
+
+    use std::collections::{HashMap, HashSet};
+    let started = std::time::Instant::now();
+    let mut retried: HashSet<u64> = HashSet::new();
+    let mut refused: HashMap<u64, String> = HashMap::new();
+    let mut give_up: HashSet<u64> = report.refused.iter().copied().collect();
+    for id in &report.refused {
+        refused.insert(*id, "Steam 拒绝下载（物品不存在、未公开或账号未拥有）".to_string());
+    }
+    for id in &report.refused {
+        // One retry for items Steam refused during the first pass.
+        let again = ugc.request_download(&[*id]);
+        if again.is_empty() {
+            give_up.remove(id);
+            refused.remove(id);
+            retried.insert(*id);
         }
     }
-    println!("{}", report.summary());
-    if let Some(hint) = dayz_core::steamcmd::explain_failure(&report.log_tail) {
-        println!("hint: {hint}");
+
+    let mut last_line = std::time::Instant::now() - Duration::from_secs(10);
+    loop {
+        ugc.pump();
+        for event in ugc.take_events() {
+            if let dayz_core::UgcEvent::Download { id, ok: false } = event {
+                if retried.insert(id) {
+                    let again = ugc.request_download(&[id]);
+                    if !again.is_empty() {
+                        give_up.insert(id);
+                        refused.insert(id, "Steam 报告下载失败，重试后仍被拒绝".to_string());
+                    }
+                } else {
+                    give_up.insert(id);
+                    refused.insert(id, "Steam 报告下载失败".to_string());
+                }
+            }
+        }
+
+        let installed = ids.iter().filter(|id| ugc.is_installed(**id)).count();
+        let pending: Vec<u64> = ids
+            .iter()
+            .copied()
+            .filter(|id| !ugc.is_installed(*id) && !give_up.contains(id))
+            .collect();
+        if pending.is_empty() {
+            break;
+        }
+        if dayz_core::steamugc::timed_out(started, std::time::Instant::now()) {
+            println!("Timed out after 45 minutes; {} / {} items installed.", installed, ids.len());
+            return Err("Steam did not finish the Workshop downloads in time".to_string());
+        }
+        if last_line.elapsed() >= Duration::from_secs(5) {
+            last_line = std::time::Instant::now();
+            let mut bytes = String::new();
+            for id in pending.iter().take(3) {
+                if let Some((have, total)) = ugc.download_progress(*id) {
+                    bytes.push_str(&format!(
+                        " {id}: {}/{}",
+                        dayz_core::steamugc::human_bytes(have),
+                        dayz_core::steamugc::human_bytes(total)
+                    ));
+                }
+            }
+            println!("  {installed} / {} installed{bytes}", ids.len());
+        }
+        std::thread::sleep(Duration::from_millis(200));
     }
-    if report.results.is_empty() || !report.is_ok() {
-        return Err("SteamCMD did not download every item".to_string());
+
+    let mut failed = Vec::new();
+    for id in &ids {
+        if ugc.is_installed(*id) {
+            match ugc.install_info(*id) {
+                Some(info) => println!(
+                    "  {id} Installed ({}, {})",
+                    dayz_core::steamugc::human_bytes(info.size_on_disk),
+                    info.folder
+                ),
+                None => println!("  {id} Installed"),
+            }
+        } else {
+            let reason = refused
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| "Steam 没有完成下载".to_string());
+            println!("  {id} FAILED: {reason}");
+            failed.push(*id);
+        }
+    }
+    if !failed.is_empty() {
+        return Err(format!(
+            "Steam did not install {} of {} Workshop items",
+            failed.len(),
+            ids.len()
+        ));
     }
     println!(
         "Restart the launcher (or press \"Scan mods\") to pick up the new files."

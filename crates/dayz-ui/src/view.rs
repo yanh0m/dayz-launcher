@@ -489,7 +489,7 @@ impl DayzApp {
 
             if !list.is_ready() {
                 body = body.child(hint(
-                    "「下载缺失模组」使用 Valve 官方 SteamCMD 把模组下载到创意工坊缓存目录，效果等同于在 Steam 里订阅；下载完成后会自动重新扫描。",
+                    "「下载缺失模组」会通过 Steamworks SDK 让本机 Steam 客户端订阅并下载这些模组，效果等同于在 Steam 里点「订阅」；下载完成后会自动重新扫描。",
                 ));
             }
             if outdated > 0 {
@@ -498,7 +498,7 @@ impl DayzApp {
                         .text_xs()
                         .text_color(rgb(C_WARN))
                         .child(format!(
-                            "有 {outdated} 个模组的本地版本比创意工坊旧：点「更新模组」后由 SteamCMD 重新拉取这些条目（等同于在 Steam 里等待更新完成），结束后会自动重新扫描。"
+                            "有 {outdated} 个模组的本地版本比创意工坊旧：点「更新模组」后由本机 Steam 客户端重新拉取这些条目（等同于在 Steam 里等待更新完成），结束后会自动重新扫描。"
                         )),
                 );
             }
@@ -521,7 +521,11 @@ impl DayzApp {
             );
         }
         if installing {
-            body = body.child(dim("SteamCMD 正在下载模组…"));
+            let text = match self.mod_download_progress {
+                Some((ready, total)) => format!("Steam 正在下载模组…（已就绪 {ready} / {total}）"),
+                None => "Steam 正在下载模组…".to_string(),
+            };
+            body = body.child(dim(text));
         }
 
         if needs_password {

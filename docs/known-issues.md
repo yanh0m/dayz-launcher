@@ -12,8 +12,8 @@
 ## 功能与环境
 
 5. **未在 Windows 上实机验证**：注册表定位 Steam、`steam.exe -applaunch`、`DayZ_BE.exe` 直连路径均按文档实现。
-6. **SteamCMD 真机下载未验证**：命令拼装、登录参数、脱敏、备份与输出解析有单测；Linux 沙箱缺 32 位 loader，无法实跑。
-7. **「自动订阅」不是 Steam 订阅接口**：`SubscribePublishedFile` 需要发行商密钥，`SubscribeItem` 只能在游戏进程内调用，因此用官方 SteamCMD 下载到工坊缓存目录。
+6. **Steamworks 订阅/下载未在真机验证**：`steamugc.rs` 的状态映射、计数、超时与初始化错误文案有单测，Linux/Windows 链接在 CI 中通过；但开发沙箱没有 Steam 客户端，`SteamUgc::init`、`SubscribeItem`、`DownloadItem` 与 `DownloadItemResult` 回调没有真机实跑。
+7. **订阅依赖本机 Steam 客户端**：`ISteamUGC::SubscribeItem` 需与已登录且拥有 DayZ 的 Steam 同机运行；没有 Steam 客户端时只做本地比对与工坊页跳转。Windows 运行时 `steam_api64.dll` 必须与 `dayz-launcher.exe` 同目录（发布 zip 已包含）。
 8. **A2S / 主服务器** 依赖 UDP，沙箱出站被阻断，仅协议单测与回环 UDP 测试。
 9. **Steam `steam://connect/` 链接失效**（官方缺陷，Bohemia T180671）：很多服务器上报的 app id 为 0；本项目因此只用 `-connect=` 直连，不提供 Steam 连接按钮。
 10. **服务器未公布模组列表时** 无法核对模组，不猜测也不自动下载。

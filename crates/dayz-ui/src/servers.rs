@@ -749,7 +749,13 @@ fn details(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
             );
         }
         if busy {
-            actions = actions.child(dim("SteamCMD 正在下载"));
+            let progress = app
+                .mod_download_progress
+                .map(|(ready, total)| {
+                    format!("Steam 正在下载模组…（已就绪 {ready} / {total}）")
+                })
+                .unwrap_or_else(|| "Steam 正在下载模组…".to_string());
+            actions = actions.child(dim(progress));
         }
         let workshop_addr = info.addr.clone();
         actions = actions
@@ -847,7 +853,7 @@ fn details(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
             .collect();
         if !missing_names.is_empty() {
             body = body.child(hint(format!(
-                "启动器只读取工坊信息，订阅需要 Steam 账号；因此这里用官方 SteamCMD 直接把模组下载到本机，效果与订阅一致。共 {} 个待处理：{}",
+                "缺失或可更新的模组会交给本机 Steam 客户端订阅并下载，效果与在 Steam 里点「订阅」一致（需要已启动并登录 Steam）。共 {} 个待处理：{}",
                 missing_names.len(),
                 util::truncate_chars(&missing_names.join("、"), 60)
             )));

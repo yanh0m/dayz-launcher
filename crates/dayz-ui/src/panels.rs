@@ -1099,92 +1099,28 @@ pub fn settings(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
             "密钥可免费申请：{API_KEY_PAGE}。也可以设置环境变量 STEAM_WEB_API_KEY，但配置文件里的值优先；与其他设置一样，密钥以明文 JSON 保存。"
         )));
 
-    // ------------------------------------------- 模组下载（SteamCMD）
-    page = page.child(section("模组下载（SteamCMD）"));
-    let steamcmd_path = app.inputs.steamcmd_path.clone();
-    let steamcmd_login = app.inputs.steamcmd_login.clone();
-    let steamcmd_password = app.inputs.steamcmd_password.clone();
-    let steamcmd_guard = app.inputs.steamcmd_guard.clone();
-    let named_login = {
-        let name = app.store.config.steamcmd_login.trim();
-        !name.is_empty() && !name.eq_ignore_ascii_case("anonymous")
-    };
-
-    let mut cmd_row = row()
-        .gap_2()
-        .flex_wrap()
-        .child(div().w(px(360.)).child(Input::new(&steamcmd_path)))
-        .child(
-            Button::new("steamcmd-check")
-                .label("检测")
-                .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-                    this.check_steamcmd();
-                    cx.notify();
-                })),
-        );
-    if app.steamcmd_check_busy {
-        cmd_row = cmd_row.child(dim("正在检测…"));
+    // ------------------------------------------- 模组订阅与下载（Steam）
+    page = page.child(section("模组订阅与下载（Steam）"));
+    let mut link_row = row().gap_2().flex_wrap().child(
+        Button::new("steam-link-check")
+            .label("检测 Steam 连接")
+            .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                this.check_steam_link();
+                cx.notify();
+            })),
+    );
+    if app.steam_ugc.is_some() {
+        link_row = link_row.child(dim("已连接本机 Steam 客户端"));
+    } else {
+        link_row = link_row.child(dim("尚未连接"));
     }
-
     page = page
-        .child(field("steamcmd 路径", cmd_row))
+        .child(field("Steam 客户端", link_row))
         .child(hint(
-            "可以粘贴「C:\\steamcmd\\steamcmd.exe」这样的完整路径，也可以只填文件夹「C:\\steamcmd」——启动器会自动在里面找 steamcmd.exe / steamcmd.sh；从资源管理器「复制文件地址」带引号的路径同样可以。",
-        ))
-        .child(field(
-            "SteamCMD 账号",
-            row()
-                .gap_2()
-                .child(div().w(px(240.)).child(Input::new(&steamcmd_login)))
-                .child(hint("DayZ 工坊物品通常要求使用拥有游戏的账号。")),
-        ))
-        .child(field(
-            "SteamCMD 密码",
-            row()
-                .gap_2()
-                .child(
-                    div()
-                        .w(px(240.))
-                        .child(Input::new(&steamcmd_password).disabled(!named_login)),
-                )
-                .child(hint("密码以明文保存在本机 config.json。")),
-        ))
-        .child(field(
-            "Steam 令牌验证码",
-            row()
-                .gap_2()
-                .child(
-                    div()
-                        .w(px(240.))
-                        .child(Input::new(&steamcmd_guard).disabled(!named_login)),
-                )
-                .child(hint("不会保存；每次下载完成后自动清空。")),
+            "缺失或可更新的模组通过 Steamworks SDK 交给本机 Steam 客户端订阅并下载，效果等同于在 Steam 里点「订阅」；不需要 SteamCMD，也不需要填写账号密码。使用前请先启动并登录 Steam，并确保该账号拥有 DayZ。",
         ));
-
-    page = page
-        .child(field(
-            "下载行为",
-            row()
-                .gap_4()
-                .flex_wrap()
-                .child(cfg_check!(
-                    cx,
-                    "cfg-modmeta",
-                    "显示工坊信息（名称 / 大小 / 更新时间）",
-                    app.store.config.mod_metadata_enabled,
-                    mod_metadata_enabled
-                ))
-                .child(cfg_check!(
-                    cx,
-                    "cfg-autofetch",
-                    "选中服务器时自动下载缺失模组",
-                    app.store.config.auto_fetch_mods,
-                    auto_fetch_mods
-                )),
-        ));
-
-    if let Some(status) = &app.steamcmd_status {
-        let color = if status.starts_with("未找到") {
+    if let Some(status) = &app.steam_ugc_status {
+        let color = if status.starts_with("未连接") {
             C_WARN
         } else {
             C_OK
@@ -1196,13 +1132,29 @@ pub fn settings(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
                 .child(status.clone()),
         );
     }
-    page = page
-        .child(hint(
-            "Steam Web API 只能读取工坊物品信息（GetPublishedFileDetails，无需密钥）；替账号「订阅」需要发行商密钥的 SubscribePublishedFile 接口，第三方程序无法调用。因此缺失模组改用 Valve 官方 SteamCMD 下载到本机的创意工坊缓存目录，下载完成后 DayZ 会把它当成已订阅的模组读取。DayZ 的工坊物品通常不接受匿名下载：请填写拥有 DayZ 的 Steam 账号、密码，启用了 Steam 令牌时再填一次性验证码；下载失败时启动器会备份工坊缓存并逐项重试一次。Linux 需要先安装 32 位运行库：sudo apt install lib32gcc-s1 libc6:i386。",
-        ))
-        .child(hint(
-            "命令行等价写法：dayz mods --server 1.2.3.4:2302 --download",
-        ));
+    page = page.child(field(
+        "下载行为",
+        row()
+            .gap_4()
+            .flex_wrap()
+            .child(cfg_check!(
+                cx,
+                "cfg-modmeta",
+                "显示工坊信息（名称 / 大小 / 更新时间）",
+                app.store.config.mod_metadata_enabled,
+                mod_metadata_enabled
+            ))
+            .child(cfg_check!(
+                cx,
+                "cfg-autofetch",
+                "选中服务器时自动订阅并下载缺失模组",
+                app.store.config.auto_fetch_mods,
+                auto_fetch_mods
+            )),
+    ));
+    page = page.child(hint(
+        "命令行等价写法：dayz mods --server 1.2.3.4:2302 --download",
+    ));
 
     // ------------------------------------------------------ 网络与行为
     page = page.child(section("网络与行为"));

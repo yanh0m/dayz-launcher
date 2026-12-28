@@ -89,7 +89,7 @@ impl ServerModList {
             .collect()
     }
 
-    /// Ids to hand to SteamCMD: everything not fully installed.
+    /// Ids to hand to the Steam client: everything not fully installed.
     pub fn to_download(&self) -> Vec<u64> {
         self.mods
             .iter()

@@ -176,7 +176,7 @@ impl ModLibrary {
 
         // Steam records the downloaded Workshop revision per item; it is the
         // most reliable \"what version do I have\" marker, so prefer it over the
-        // folder mtime (which SteamCMD only bumps when files are added).
+        // folder mtime (which Steam only bumps when files are added).
         let manifest_times = workshop_manifest_times(&workshop_dir);
 
         if workshop_dir.is_dir() {
@@ -334,7 +334,7 @@ pub fn parse_meta(text: &str) -> ModMeta {
 /// `timeupdated` stamps Steam recorded in `appworkshop_<app>.acf`.
 ///
 /// The file lives in `steamapps/workshop/`, next to the `content/<app>` folder
-/// the scans walk. When Steam (or SteamCMD) writes an item it stores the
+/// the scans walk. When Steam writes an item it stores the
 /// Workshop `time_updated` it downloaded, which is exactly what the server
 /// browser needs to tell an outdated copy from an up-to-date one.
 pub fn workshop_manifest_times(workshop_dir: &Path) -> HashMap<u64, u64> {

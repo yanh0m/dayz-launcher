@@ -16,6 +16,7 @@
 //! * [`query`]    — high level server query (info + rules + ping)
 //! * [`server`]   — server model, keyword interpretation, filtering/sorting
 //! * [`workshop`] — Steam Workshop metadata
+//! * [`steamugc`]  — Workshop subscribe/download via the Steamworks SDK
 //! * [`mods`]     — installed mods, load order, required-mod resolution
 //! * [`launch`]   — DayZ command line construction and process spawning
 //! * [`news`]     — Steam news feed for DayZ
@@ -34,7 +35,7 @@ pub mod query;
 pub mod rules;
 pub mod server;
 pub mod steam;
-pub mod steamcmd;
+pub mod steamugc;
 pub mod util;
 pub mod vdf;
 pub mod webapi;
@@ -51,7 +52,7 @@ pub use query::{query_server, QueryOptions};
 pub use rules::{DayzMod, ServerRules};
 pub use server::{DayzTags, ServerAddr, ServerFilter, ServerInfo, SortKey};
 pub use steam::{GameInstall, SteamInstall};
-pub use steamcmd::{DownloadReport, DownloadOutcome, ItemResult, SteamCmd};
+pub use steamugc::{EnsureReport, ItemCondition, SteamUgc, UgcEvent};
 pub use webapi::{ServerEntry, WebApiClient};
 pub use workshop::{WorkshopCache, WorkshopClient, WorkshopItem};
 

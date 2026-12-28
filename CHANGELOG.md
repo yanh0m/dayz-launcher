@@ -2,17 +2,28 @@
 
 ## v0.1.0
 
+### 模组订阅与下载改走 Steamworks SDK（取代 SteamCMD）
+
+- **移除 SteamCMD 方案**：删除 `dayz-core/src/steamcmd.rs`、配置项 `steamcmd_path` / `steamcmd_login` / `steamcmd_password`，以及设置页的 SteamCMD 路径、账号、密码、一次性令牌与「检测」按钮。不再需要安装 SteamCMD，也不再把 Steam 账号密码写进 `config.json`。
+- **新增 `dayz-core/src/steamugc.rs`**：用 `bevy-steamworks 0.16`（`SteamworksPlugin::init_app(221100)`）与 `bevy-app 0.18` 取得 `steamworks::Client`，经 Steamworks SDK 链接本机正在运行的 Steam 客户端：
+  - `SteamUgc::ensure(&ids)`：未订阅的模组调用 `ISteamUGC::SubscribeItem` 订阅，再 `DownloadItem(id, true)` 触发下载；已在下载的直接等待；被拒绝的条目返回在 `EnsureReport.refused` 里。
+  - 注册 `DownloadItemResult` 回调（事件队列 `UgcEvent`），UI / CLI 每 200 ms `app.update()` 泵一次；失败项自动 `download_item` 重试一次；每 5 s 用 `GetItemDownloadInfo` 汇报进度；最长等待 45 分钟（`DOWNLOAD_TIMEOUT`）。
+  - `ItemCondition::{Installed, Downloading, Queued, NotSubscribed}` 由 `item_state()` 映射，`InstallInfoLite` 提供安装目录与大小；初始化错误（Steam 未运行 / SDK 版本不匹配 / 未知）翻译成中文（`describe_init_error`）。
+- **界面**：设置页原「模组下载（SteamCMD）」整段替换为「模组订阅与下载（Steam）」——「检测 Steam 连接」按钮、连接状态与账号/订阅数、工坊元数据开关、选中服务器时自动订阅并下载缺失模组（默认关闭）；下载中显示「Steam 正在下载模组…（已就绪 M / N）」；加入前模组弹窗的更新/下载按钮改走 Steam 通道，失败时日志给出中文原因，并保留「工坊」按钮作为手动订阅兜底。
+- **CLI**：`dayz mods download <id...>` 与 `dayz mods --server <addr> --download` 改为调用 `SteamUgc`（订阅 → 下载 → 轮询事件与进度 → 打印安装目录与大小），失败返回非零退出码。
+- **工作流与发布**：CI 的 Windows job 与 Release 打包会把 `steam_api64.dll` 一并上传/打进 zip（Windows 运行时该 DLL 必须与 `dayz-launcher.exe` 同目录）；CI 测试在 Windows 上把 DLL 复制到测试可执行文件目录，在 Linux 上用 `LD_LIBRARY_PATH` 指向 `libsteam_api.so`。
+
 ### 界面重绘（gpui-kit）
 
 - 整个图形界面（`crates/dayz-ui`）与窗口壳（`crates/dayz-launcher`）从 egui / eframe 迁移到 **gpui-kit 1.1（GPUI 0.3）**，CPU 渲染换成 GPU 渲染。
-- 功能与中文文案保持不变：6 个标签页（开始游戏 / 服务器 / 模组 / 启动参数 / 新闻 / 设置）、加入前服务器模组弹窗（本地状态、需更新检测、下载/更新按钮）、后台任务线程与 toast、设置页全部字段（含服务器源、Web API 密钥、预取条数 10–200、SteamCMD 路径/账号/密码/令牌、界面缩放 0.80–1.60）。
+- 功能与中文文案保持不变：6 个标签页（开始游戏 / 服务器 / 模组 / 启动参数 / 新闻 / 设置）、加入前服务器模组弹窗（本地状态、需更新检测、下载/更新按钮）、后台任务线程与 toast、设置页全部字段（含服务器源、Web API 密钥、预取条数 10–200、界面缩放 0.80–1.60）；SteamCMD 相关字段随后已在文首的 Steamworks 改造中移除。
 - 界面字体改由 gpui-kit 系统主题字体渲染，移除 `dayz-ui/src/fonts.rs` 的自定义字体探测；`dayz-ui/src/joindialog.rs` 合并进 GPUI 视图层。
 - 冒烟测试改为 gpui-kit 的 `#[gpui_kit::test]`（`crates/dayz-ui/tests/smoke.rs`，新增 `gpui-kit` 的 `test-support` 开发依赖），无显示器下真实建窗并绘制 6 个标签页与加入前弹窗。
 - 依赖变化：移除 `egui`、`eframe`，新增 `gpui-kit = "1.1"`；`rust-version` 提到 1.85；`Cargo.lock` 同步更新。
 
 ### 修复
 
-- **SteamCMD 下载/更新模组失败**（`ERROR! Download item <id> failed (Failure).`）
+- **SteamCMD 下载/更新模组失败**（`ERROR! Download item <id> failed (Failure).`）—— *此条已被文首的 Steamworks 方案取代，SteamCMD 相关代码与设置项已删除。*
   - DayZ（App 221100）的工坊物品通常不接受匿名登录：设置页「模组下载（SteamCMD）」现在提供 SteamCMD 账号、密码与一次性 Steam 令牌验证码。
   - 密码保存在本机 `config.json`，但命令行预览、日志与「复制命令」都会脱敏为 `<密码>` / `<Steam 令牌>`；令牌只保留在内存中，每次下载结束自动清空。
   - 命名账号整批下载仍有失败项时，先备份 `steamapps/workshop/appworkshop_221100.acf`（`.acf.bak`），再对每个失败 id 单独运行一次 `+workshop_download_item 221100 <id> validate` 重试；匿名登录不再做无效重试。

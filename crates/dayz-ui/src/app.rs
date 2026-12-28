@@ -5,7 +5,7 @@
 //! behaviour here means the widgets stay declarative and the network work can
 //! be driven from the poll loop.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,7 @@ use dayz_core::query::QueryOptions;
 use dayz_core::rules::ServerRules;
 use dayz_core::server::{ServerAddr, ServerFilter, ServerInfo, SortKey};
 use dayz_core::steam::{self, GameInstall, SteamInstall};
+use dayz_core::steamugc::{self, SteamUgc};
 use dayz_core::webapi::ServerSource;
 use dayz_core::workshop::{WorkshopCache, WorkshopItem};
 use dayz_core::ConfigStore;
@@ -73,6 +74,16 @@ impl JoinDialog {
     }
 }
 
+/// One Workshop download session driven by the local Steam client.
+pub struct ModDownload {
+    pub ids: Vec<u64>,
+    pub started: Instant,
+    /// Ids Steam reported as failed (or refused), with a Chinese reason.
+    pub failures: HashMap<u64, String>,
+    /// Ids we already asked Steam to download a second time.
+    pub retried: HashSet<u64>,
+}
+
 /// The text fields of the whole window. Every field is an `InputState` entity
 /// owned by the app view, so their subscriptions can write back into the
 /// config the moment the user types.
@@ -83,10 +94,6 @@ pub struct Inputs {
     pub steam_root: Entity<InputState>,
     pub dayz_root: Entity<InputState>,
     pub extra_args: Entity<InputState>,
-    pub steamcmd_path: Entity<InputState>,
-    pub steamcmd_login: Entity<InputState>,
-    pub steamcmd_password: Entity<InputState>,
-    pub steamcmd_guard: Entity<InputState>,
     pub player_name: Entity<InputState>,
     pub web_api_key: Entity<InputState>,
     pub profile_dir: Entity<InputState>,
@@ -141,14 +148,16 @@ pub struct DayzApp {
     /// `(addr, mod ids)` currently being fetched from Steam.
     pub mod_meta_busy: Option<(ServerAddr, Vec<u64>)>,
     pub mod_meta_error: Option<String>,
-    /// SteamCMD download in flight: the ids requested.
-    pub mod_download_busy: Option<Vec<u64>>,
-    /// Result of the last SteamCMD run, shown in the details panel.
+    /// Workshop download in flight (driven by the local Steam client).
+    pub mod_download_busy: Option<ModDownload>,
+    /// Result of the last download run, shown in the details panel.
     pub mod_download_log: Option<String>,
-    pub steamcmd_check_busy: bool,
-    pub steamcmd_status: Option<String>,
-    /// One-time Steam Guard code; kept in memory only and cleared after a run.
-    pub steamcmd_guard: String,
+    /// `(ready, total)` of the current download session, shown in the UI.
+    pub mod_download_progress: Option<(usize, usize)>,
+    /// Link to the local Steam client (Steamworks SDK), created on demand.
+    pub steam_ugc: Option<SteamUgc>,
+    /// Human readable Steam connection state, shown in the settings page.
+    pub steam_ugc_status: Option<String>,
     /// Filter text for the server required-mod list.
     pub mod_filter: String,
     /// Servers whose missing mods were already auto-downloaded once, so the
@@ -235,25 +244,6 @@ impl DayzApp {
                 "-dologs -scriptDebug=true",
                 store.config.flags.extra.clone(),
             ),
-            steamcmd_path: new_input(
-                window,
-                cx,
-                "steamcmd.exe 完整路径，或它所在的文件夹",
-                store.config.steamcmd_path.clone(),
-            ),
-            steamcmd_login: new_input(
-                window,
-                cx,
-                "留空 = 匿名登录（anonymous）",
-                store.config.steamcmd_login.clone(),
-            ),
-            steamcmd_password: new_secret(
-                window,
-                cx,
-                "账号密码",
-                store.config.steamcmd_password.clone(),
-            ),
-            steamcmd_guard: new_input(window, cx, "一次性验证码", String::new()),
             player_name: new_input(
                 window,
                 cx,
@@ -318,9 +308,9 @@ impl DayzApp {
             mod_meta_error: None,
             mod_download_busy: None,
             mod_download_log: None,
-            steamcmd_check_busy: false,
-            steamcmd_status: None,
-            steamcmd_guard: String::new(),
+            mod_download_progress: None,
+            steam_ugc: None,
+            steam_ugc_status: None,
             mod_filter: String::new(),
             auto_downloaded: HashSet::new(),
             toast: None,
@@ -387,21 +377,6 @@ impl DayzApp {
                 this.store.config.web_api_key = text;
                 this.store.mark_dirty();
             }),
-            (self.inputs.steamcmd_path.clone(), |this, text| {
-                this.store.config.steamcmd_path = text;
-                this.store.mark_dirty();
-            }),
-            (self.inputs.steamcmd_login.clone(), |this, text| {
-                this.store.config.steamcmd_login = text;
-                this.store.mark_dirty();
-            }),
-            (self.inputs.steamcmd_password.clone(), |this, text| {
-                this.store.config.steamcmd_password = text;
-                this.store.mark_dirty();
-            }),
-            (self.inputs.steamcmd_guard.clone(), |this, text| {
-                this.steamcmd_guard = text;
-            }),
             (self.inputs.profile_dir.clone(), |this, text| {
                 this.store.config.flags.profile_dir = text;
                 this.store.mark_dirty();
@@ -456,6 +431,7 @@ impl DayzApp {
     /// expire the toast and refresh the filtered view.
     pub fn tick(&mut self, cx: &mut Context<Self>) {
         let changed = self.poll();
+        self.poll_mod_download();
         if (self.selected.is_some() || self.join_dialog.is_some()) && !self.details_busy {
             self.fetch_mod_meta();
             if self.join_dialog.is_none() {
@@ -477,7 +453,6 @@ impl DayzApp {
             || self.mods_busy
             || self.news_busy
             || self.key_check_busy
-            || self.steamcmd_check_busy
             || self.dzsa_busy
             || self.mod_download_busy.is_some()
             || self.mod_meta_busy.is_some();
@@ -735,68 +710,6 @@ impl DayzApp {
                         }
                     }
                 }
-                Msg::ModDownload { ids, result } => {
-                    self.mod_download_busy = None;
-                    // A Steam Guard code is single-use; never keep it around
-                    // after SteamCMD has returned.
-                    if !self.store.config.steamcmd_login.trim().is_empty() {
-                        self.steamcmd_guard.clear();
-                    }
-                    match result {
-                        Ok(report) => {
-                            let mut lines = Vec::new();
-                            for item in &report.results {
-                                if let dayz_core::steamcmd::DownloadOutcome::Failed(reason) =
-                                    &item.outcome
-                                {
-                                    lines.push(format!("{} 失败：{reason}", item.id));
-                                }
-                            }
-                            if !report.is_ok() {
-                                if let Some(hint) =
-                                    dayz_core::steamcmd::explain_failure(&report.log_tail)
-                                {
-                                    lines.push(hint);
-                                }
-                            }
-                            self.mod_download_log = Some(if lines.is_empty() {
-                                format!("下载完成：{}", report.summary_zh())
-                            } else {
-                                lines.join("\n")
-                            });
-                            if report.is_ok() {
-                                self.toast_ok(format!(
-                                    "SteamCMD 完成：{}，正在重新扫描模组",
-                                    report.summary_zh()
-                                ));
-                                self.rescan_mods();
-                            } else {
-                                self.toast_error(format!(
-                                    "SteamCMD 未全部成功：{}",
-                                    report.summary_zh()
-                                ));
-                            }
-                            let _ = ids;
-                        }
-                        Err(err) => {
-                            self.mod_download_log = Some(format!("无法运行 SteamCMD：{err}"));
-                            self.toast_error(format!("无法运行 SteamCMD：{err}"));
-                        }
-                    }
-                }
-                Msg::SteamCmdCheck(result) => {
-                    self.steamcmd_check_busy = false;
-                    match result {
-                        Ok(text) => {
-                            self.steamcmd_status = Some(text.clone());
-                            self.toast_ok("已找到 SteamCMD");
-                        }
-                        Err(err) => {
-                            self.steamcmd_status = Some(format!("未找到：{err}"));
-                            self.toast_error(format!("未找到 SteamCMD：{err}"));
-                        }
-                    }
-                }
             }
         }
         any
@@ -1011,50 +924,200 @@ impl DayzApp {
         tasks::load_mod_meta(self.worker.sender(), missing);
     }
 
-    /// Download Workshop items with SteamCMD (the official, permitted channel).
+    /// Subscribe and download Workshop items through the local Steam client
+    /// (Steamworks SDK). Missing items are subscribed first; missing or
+    /// outdated ones get a `DownloadItem` call.
     pub fn download_server_mods(&mut self, ids: Vec<u64>) {
         if self.mod_download_busy.is_some() {
             return;
         }
-        let Some(install) = self.install.clone() else {
-            self.toast_error("没有找到 DayZ，无法确定创意工坊目录。请在「设置」里指定游戏目录。");
-            return;
-        };
-        let guard = self.steamcmd_guard.trim().to_string();
-        let cmd = match self
-            .store
-            .config
-            .steamcmd(Some(install.workshop_dir()))
-        {
-            Ok(cmd) => cmd.with_guard_code(guard),
-            Err(err) => {
-                self.toast_error(format!(
-                    "无法使用 SteamCMD：{err}。可在「设置 → 模组下载」里指定 steamcmd 路径。"
-                ));
-                return;
-            }
-        };
+        let mut ids: Vec<u64> = ids.into_iter().filter(|id| *id > 0).collect();
+        ids.sort_unstable();
+        ids.dedup();
         if ids.is_empty() {
             self.toast_ok("所有模组都已安装");
             return;
         }
-        self.mod_download_busy = Some(ids.clone());
-        self.mod_download_log = None;
-        self.toast_ok(format!(
-            "正在用 SteamCMD 下载 {} 个模组，请保持启动器打开（首次运行需自更新，可能较慢）",
-            ids.len()
-        ));
-        tasks::download_mods(self.worker.sender(), cmd, ids);
-    }
-
-    pub fn check_steamcmd(&mut self) {
-        if self.steamcmd_check_busy {
+        if !self.ensure_steam() {
             return;
         }
-        self.steamcmd_check_busy = true;
-        let configured = self.store.config.steamcmd_configured_path();
-        let workshop = self.install.as_ref().map(|i| i.workshop_dir());
-        tasks::check_steamcmd(self.worker.sender(), configured, workshop);
+        let Some(ugc) = self.steam_ugc.as_mut() else {
+            return;
+        };
+        ugc.pump();
+        let report = ugc.ensure(&ids);
+        let ready_now = report.ready.len();
+        let mut failures: HashMap<u64, String> = HashMap::new();
+        for id in &report.refused {
+            failures.insert(
+                *id,
+                "Steam 拒绝下载：物品不存在、未公开或账号未拥有该物品".to_string(),
+            );
+        }
+        self.mod_download_log = None;
+        if failures.is_empty() && ready_now == ids.len() {
+            self.mod_download_progress = None;
+            self.toast_ok("所有模组都已安装");
+            return;
+        }
+        self.mod_download_progress = Some((ready_now, ids.len()));
+        self.toast_ok(format!(
+            "已通过本机 Steam 订阅并下载 {} 个模组，请保持 Steam 客户端运行",
+            ids.len() - ready_now
+        ));
+        self.mod_download_busy = Some(ModDownload {
+            ids,
+            started: Instant::now(),
+            failures,
+            retried: HashSet::new(),
+        });
+    }
+
+    /// Create the Steamworks link to the local Steam client on first use.
+    /// Returns false (after a toast) when Steam is not running or not logged in.
+    pub fn ensure_steam(&mut self) -> bool {
+        if self.steam_ugc.is_some() {
+            return true;
+        }
+        match SteamUgc::init(self.store.config.app_id) {
+            Ok(mut ugc) => {
+                ugc.pump();
+                self.steam_ugc_status = Some(steam_status_line(&mut ugc));
+                self.steam_ugc = Some(ugc);
+                true
+            }
+            Err(err) => {
+                self.steam_ugc_status = Some(format!("未连接：{err}"));
+                self.toast_error(format!("无法连接本机 Steam：{err}"));
+                false
+            }
+        }
+    }
+
+    /// Settings button: link to (or re-check) the local Steam client.
+    pub fn check_steam_link(&mut self) {
+        if let Some(ugc) = self.steam_ugc.as_mut() {
+            ugc.pump();
+            self.steam_ugc_status = Some(steam_status_line(ugc));
+            self.toast_ok("已连接到本机 Steam 客户端");
+            return;
+        }
+        if self.ensure_steam() {
+            self.toast_ok("已连接到本机 Steam 客户端");
+        }
+    }
+
+    /// Drive the running download session: pump Steam callbacks, retry a
+    /// failed item once, update the progress line and finish when done.
+    pub fn poll_mod_download(&mut self) {
+        let Some(mut download) = self.mod_download_busy.take() else {
+            return;
+        };
+        let Some(mut ugc) = self.steam_ugc.take() else {
+            self.mod_download_progress = None;
+            self.mod_download_log = Some("Steam 连接已断开，无法继续下载模组".to_string());
+            self.toast_error("Steam 连接已断开，无法继续下载模组");
+            return;
+        };
+        ugc.pump();
+        for event in ugc.take_events() {
+            if let dayz_core::UgcEvent::Download { id, ok: false } = event {
+                download
+                    .failures
+                    .insert(id, "Steam 报告该物品下载失败".to_string());
+            }
+        }
+        // Retry each failed item once: Steam sometimes refuses the first
+        // DownloadItem right after a fresh SubscribeItem.
+        let retry: Vec<u64> = download
+            .ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                download.failures.contains_key(id)
+                    && !download.retried.contains(id)
+                    && !ugc.is_installed(*id)
+            })
+            .collect();
+        if !retry.is_empty() {
+            for id in &retry {
+                download.retried.insert(*id);
+            }
+            let refused = ugc.request_download(&retry);
+            for id in retry {
+                if refused.contains(&id) {
+                    download.failures.insert(
+                        id,
+                        "Steam 拒绝重新下载：物品不存在、未公开或账号未拥有该物品".to_string(),
+                    );
+                } else {
+                    download.failures.remove(&id);
+                }
+            }
+        }
+
+        let ready = download
+            .ids
+            .iter()
+            .filter(|id| ugc.is_installed(**id))
+            .count();
+        self.mod_download_progress = Some((ready, download.ids.len()));
+        let pending: Vec<u64> = download
+            .ids
+            .iter()
+            .copied()
+            .filter(|id| !ugc.is_installed(*id))
+            .collect();
+        let gave_up = pending
+            .iter()
+            .filter(|id| download.retried.contains(id) && download.failures.contains_key(id))
+            .count();
+        let timed_out = steamugc::timed_out(download.started, Instant::now());
+        let done = gave_up == pending.len();
+        self.steam_ugc = Some(ugc);
+        if done || timed_out {
+            if timed_out && !pending.is_empty() {
+                for id in &pending {
+                    download.failures.entry(*id).or_insert_with(|| {
+                        "等待超过 45 分钟仍未下载完成（请检查 Steam 的下载队列）".to_string()
+                    });
+                }
+            }
+            self.finish_mod_download(&download, ready);
+        } else {
+            self.mod_download_busy = Some(download);
+        }
+    }
+
+    fn finish_mod_download(&mut self, download: &ModDownload, ready: usize) {
+        let total = download.ids.len();
+        let failed = total.saturating_sub(ready);
+        self.mod_download_busy = None;
+        self.mod_download_progress = None;
+        if failed == 0 {
+            self.mod_download_log = Some(format!("Steam 已完成下载：{ready}/{total} 个模组就绪"));
+            self.toast_ok(format!("{total} 个模组已就绪，正在重新扫描模组"));
+            self.rescan_mods();
+            return;
+        }
+        let mut lines = vec![format!(
+            "Steam 下载结果：{ready}/{total} 个就绪，{failed} 个未完成"
+        )];
+        for id in &download.ids {
+            if let Some(reason) = download.failures.get(id) {
+                lines.push(format!("{id} 失败：{reason}"));
+                if lines.len() >= 8 {
+                    break;
+                }
+            }
+        }
+        lines.push(
+            "可以点模组行的「工坊」在 Steam 中手动订阅，或在 Steam 客户端里完成下载后重新扫描。"
+                .to_string(),
+        );
+        self.mod_download_log = Some(lines.join("\n"));
+        self.toast_error(format!("仍有 {failed} 个模组未就绪，详情见下载日志"));
+        self.rescan_mods();
     }
 
     /// Auto-download the selected server's missing mods, at most once per
@@ -1270,5 +1333,19 @@ impl DayzApp {
             Ok(plan) => plan.preview,
             Err(err) => format!("<{err}>"),
         }
+    }
+}
+
+/// One-line description of the Steam client link (account + subscriptions).
+fn steam_status_line(ugc: &mut SteamUgc) -> String {
+    match ugc.account_id() {
+        Some(account) => format!(
+            "已连接本机 Steam 客户端（账号 {account}，已订阅 {} 个创意工坊物品）",
+            ugc.subscribed_count()
+        ),
+        None => format!(
+            "已连接本机 Steam 客户端（已订阅 {} 个创意工坊物品）",
+            ugc.subscribed_count()
+        ),
     }
 }
