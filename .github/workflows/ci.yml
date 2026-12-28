@@ -40,8 +40,35 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Tests (core + headless UI + CLI)
+      # The Steamworks SDK links a runtime library: steam_api64.dll on Windows,
+      # libsteam_api.so on Linux. steamworks-sys copies it into its OUT_DIR.
+      # On Windows the DLL has to sit next to the test executables; on Linux
+      # the shared object is found through LD_LIBRARY_PATH.
+      - name: Build tests
+        run: cargo test --no-run -p dayz-core -p dayz-ui -p dayz-cli
+
+      - name: Provide Steam runtime DLL (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem -Path target/debug/build -Recurse -Filter steam_api64.dll | Select-Object -First 1
+          if (-not $dll) { throw "steam_api64.dll was not produced by steamworks-sys" }
+          New-Item -ItemType Directory -Force -Path target/debug/deps | Out-Null
+          Copy-Item $dll.FullName "target/debug/deps/" -Force
+          Copy-Item $dll.FullName "target/debug/" -Force
+
+      - name: Tests (core + headless UI + CLI, Windows)
+        if: runner.os == 'Windows'
         run: cargo test -p dayz-core -p dayz-ui -p dayz-cli
+
+      - name: Tests (core + headless UI + CLI, Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          so=$(find target/debug/build -name libsteam_api.so | head -n1)
+          if [ -z "$so" ]; then echo "libsteam_api.so was not produced by steamworks-sys" >&2; exit 1; fi
+          export LD_LIBRARY_PATH="$(dirname "$so"):${LD_LIBRARY_PATH}"
+          cargo test -p dayz-core -p dayz-ui -p dayz-cli
 
       - name: Check GUI shell
         run: cargo check -p dayz-launcher --all-targets
@@ -66,3 +93,4 @@ jobs:
           path: |
             target/release/dayz-launcher.exe
             target/release/dayz.exe
+            target/release/build/steamworks-sys-*/out/steam_api64.dll

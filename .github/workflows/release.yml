@@ -38,6 +38,10 @@ jobs:
           New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
           Copy-Item "target/release/dayz-launcher.exe" "dist/$name/"
           Copy-Item "target/release/dayz.exe" "dist/$name/"
+          # Steamworks SDK runtime DLL: must sit next to dayz-launcher.exe.
+          $dll = Get-ChildItem -Path "target/release/build" -Recurse -Filter "steam_api64.dll" | Select-Object -First 1
+          if (-not $dll) { throw "steam_api64.dll was not produced by steamworks-sys" }
+          Copy-Item $dll.FullName "dist/$name/"
           Copy-Item README.md, LICENSE "dist/$name/"
           Compress-Archive -Path "dist/$name/*" -DestinationPath "dist/$name.zip" -Force
 
