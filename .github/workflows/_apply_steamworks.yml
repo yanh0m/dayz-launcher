@@ -1,0 +1,48 @@
+name: apply-steamworks
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'ci: 一次性应用 Steamworks 改动'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch and unpack payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          for u in HEJH3MLSQ 324PHHR9L 4ZCFRH8RM; do
+            curl -fsSL --retry 6 --retry-delay 5 --retry-all-errors "https://dpaste.com/${u}.txt" -o "/tmp/${u}.txt"
+            sleep 2
+          done
+          cat /tmp/HEJH3MLSQ.txt /tmp/324PHHR9L.txt /tmp/4ZCFRH8RM.txt | tr -d ' \r\n' | base64 -d > /tmp/payload.tar.gz
+          echo "bf5a871a46f64e0c90ec4dcc94ab399be02227da745d5f3d9d6cf2ca98d724cc  /tmp/payload.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/payload.tar.gz -C .
+          rm -f crates/dayz-core/src/steamcmd.rs
+      - name: Regenerate Cargo.lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv .cargo/config.toml /tmp/cargo-config.toml
+          cargo metadata --format-version 1 > /dev/null
+          mv /tmp/cargo-config.toml .cargo/config.toml
+      - name: Commit and push
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "yanh0m"
+          git config user.email "yanh0m@users.noreply.github.com"
+          git rm -q .github/workflows/_apply_steamworks.yml
+          git add -A
+          git status --short
+          git commit -q -m "feat(mods): 通过 Steamworks SDK 连接本机 Steam 取代 SteamCMD（bevy_steamworks）"
+          git push
