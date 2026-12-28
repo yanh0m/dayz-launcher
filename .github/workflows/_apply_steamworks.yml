@@ -28,6 +28,9 @@ jobs:
           echo "bf5a871a46f64e0c90ec4dcc94ab399be02227da745d5f3d9d6cf2ca98d724cc  /tmp/payload.tar.gz" | sha256sum -c -
           tar -xzf /tmp/payload.tar.gz -C .
           rm -f crates/dayz-core/src/steamcmd.rs
+          # GITHUB_TOKEN is not allowed to touch .github/workflows, so those two
+          # files are committed separately through the GitHub API.
+          git checkout -- .github/workflows
       - name: Regenerate Cargo.lock
         shell: bash
         run: |
@@ -41,7 +44,6 @@ jobs:
           set -euo pipefail
           git config user.name "yanh0m"
           git config user.email "yanh0m@users.noreply.github.com"
-          git rm -q .github/workflows/_apply_steamworks.yml
           git add -A
           git status --short
           git commit -q -m "feat(mods): 通过 Steamworks SDK 连接本机 Steam 取代 SteamCMD（bevy_steamworks）"
