@@ -5,9 +5,8 @@
 //!
 //! ```text
 //! dayz detect                     # find Steam + DayZ, print paths
-//! dayz servers --limit 20         # IGameServersService/GetServerList/v1
-//! dayz servers --query            # ... plus A2S_INFO ping and mod lists
-//! dayz servers --master           # legacy UDP master server instead
+//! dayz servers --limit 20         # DayZ SA Launcher community API
+//! dayz servers --query            # ... plus A2S_INFO ping
 //! dayz server 1.2.3.4:2302        # one server, with mods and rules
 //! dayz mods                       # installed Workshop mods
 //! dayz launch 1.2.3.4:2302 --dry-run
@@ -26,11 +25,9 @@ use dayz_core::query::{query_batch_blocking, query_server, QueryOptions};
 use dayz_core::server::{sort_servers, SortKey};
 use dayz_core::steam::{detect_with, GameInstall, SteamInstall};
 use dayz_core::util;
-use dayz_core::webapi::ServerSource;
 use dayz_core::workshop::{WorkshopCache, WorkshopClient};
 use dayz_core::{
     launch::{LaunchMethod, LaunchPlan, LaunchRequest, ServerTarget},
-    master::MasterClient,
     mods::ModLibrary,
     server::ServerAddr,
     ConfigStore, ServerFilter, ServerInfo,
@@ -73,8 +70,8 @@ const USAGE: &str = "\
 dayz <command> [options]
 
   detect                     Locate Steam libraries and DayZ installs
-  servers [options]          List DayZ servers (source from the config, default: --dzsa
-                             keyless community directory; --source webapi|dzsa|master|auto)
+  servers [options]          List DayZ servers from the DayZ SA Launcher community API
+                             (keyless; --query also pings each row, --json, --limit N)
   server <addr> [--json]     Full details for one server (community API first, A2S fallback)
   mods                       List installed Workshop mods
   launch [addr] [--dry-run]  Build (and optionally run) a launch command
@@ -169,10 +166,6 @@ struct ListArgs {
     limit: usize,
     filter: String,
     json: bool,
-    /// Directory override from `--source`.
-    source: Option<ServerSource>,
-    /// Key override from `--key`.
-    key: Option<String>,
     /// All rows, no `--limit` truncation of the printed output.
     all: bool,
 }
@@ -183,8 +176,6 @@ fn cmd_servers(args: &[String]) -> Result<(), String> {
         limit: 60,
         filter: String::new(),
         json: false,
-        source: None,
-        key: None,
         all: false,
     };
     let mut index = 0;
@@ -204,57 +195,22 @@ fn cmd_servers(args: &[String]) -> Result<(), String> {
                 index += 1;
                 opts.filter = args.get(index).cloned().ok_or("--search needs text")?;
             }
-            "--key" | "-k" => {
-                index += 1;
-                opts.key = Some(args.get(index).cloned().ok_or("--key needs a value")?);
-            }
-            "--source" => {
-                index += 1;
-                let value = args.get(index).ok_or("--source needs a value")?;
-                opts.source = Some(parse_source(value)?);
-            }
-            "--web-api" => opts.source = Some(ServerSource::WebApi),
-            "--dzsa" => opts.source = Some(ServerSource::Dzsa),
-            "--master" => opts.source = Some(ServerSource::Master),
             other => return Err(format!("unknown option `{other}`")),
         }
         index += 1;
     }
 
-    let mut env = Env::load();
-    if let Some(key) = &opts.key {
-        env.config.config.web_api_key = key.clone();
-    }
-    let app_id = env.config.config.app_id;
-    let source = opts.source.unwrap_or(env.config.config.server_source);
-    let web_api = env.config.config.web_api_client();
-
-    println!("Requesting the DayZ server list from Steam (app {app_id}, {})...", source.label());
-    let directory = fetch_directory(
-        app_id,
-        source,
-        web_api.as_ref(),
-        &DzsaClient::new(),
-        &MasterClient::new(),
-    )
-    .map_err(|e| e.to_string())?;
+    println!(
+        "Requesting the DayZ server list from the DayZ SA Launcher community API..."
+    );
+    let directory = fetch_directory(&DzsaClient::new()).map_err(|e| e.to_string())?;
     println!(
         "{} server(s) announced by {}\n",
         directory.len(),
-        directory.source.label()
+        dayz_core::directory::SOURCE_LABEL
     );
 
     let mut servers = directory.infos();
-    if servers.is_empty() {
-        servers = directory
-            .addrs
-            .iter()
-            .map(|addr| ServerInfo {
-                addr: addr.clone(),
-                ..Default::default()
-            })
-            .collect();
-    }
 
     if !opts.query {
         let shown = if opts.all { servers.len() } else { opts.limit };
@@ -342,18 +298,6 @@ fn dzsa_lookup(addr: &ServerAddr, use_a2s_only: bool) -> Option<dayz_core::dzsa:
         }
     };
     directory.resolve(addr).cloned()
-}
-
-fn parse_source(value: &str) -> Result<ServerSource, String> {
-    match value.to_ascii_lowercase().as_str() {
-        "web" | "webapi" | "web-api" | "api" => Ok(ServerSource::WebApi),
-        "master" | "udp" | "legacy" => Ok(ServerSource::Master),
-        "auto" => Ok(ServerSource::Auto),
-        "dzsa" | "dayzsa" | "community" => Ok(ServerSource::Dzsa),
-        other => Err(format!(
-            "unknown source `{other}` (use webapi, dzsa, master or auto)"
-        )),
-    }
 }
 
 fn print_server_table(servers: &[ServerInfo]) {
