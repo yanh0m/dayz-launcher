@@ -5,10 +5,9 @@
 //! listeners).  State is only mutated inside those listeners, never while an
 //! element tree is being built.
 
-use dayz_core::config::{WEB_API_LIMIT_MAX, WEB_API_LIMIT_MIN};
+use dayz_core::config::{PREFETCH_LIMIT_MAX, PREFETCH_LIMIT_MIN};
 use dayz_core::launch::{self, LaunchMethod};
 use dayz_core::util;
-use dayz_core::webapi::{ServerSource, API_KEY_PAGE};
 
 use gpui_kit::base::Disableable;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -820,15 +819,15 @@ fn limit_minus(app: &mut DayzApp) {
     let value = app
         .store
         .config
-        .web_api_limit
+        .prefetch_limit
         .saturating_sub(10)
-        .max(WEB_API_LIMIT_MIN);
-    app.store.config.web_api_limit = value;
+        .max(PREFETCH_LIMIT_MIN);
+    app.store.config.prefetch_limit = value;
 }
 
 fn limit_plus(app: &mut DayzApp) {
-    let value = (app.store.config.web_api_limit + 10).min(WEB_API_LIMIT_MAX);
-    app.store.config.web_api_limit = value;
+    let value = (app.store.config.prefetch_limit + 10).min(PREFETCH_LIMIT_MAX);
+    app.store.config.prefetch_limit = value;
 }
 
 fn timeout_minus(app: &mut DayzApp) {
@@ -1025,79 +1024,26 @@ pub fn settings(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
 
     // ---------------------------------------------------- 服务器浏览器
     page = page.child(section("服务器浏览器"));
-    let current_source = app.store.config.server_source;
-    let mut sources = row().gap_1().flex_wrap();
-    for (index, source) in ServerSource::ALL.iter().enumerate() {
-        let source = *source;
-        sources = sources.child(
-            pill(("source", index), text::source(source), current_source == source).on_click(
-                cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                    this.store.config.server_source = source;
-                    this.store.mark_dirty();
-                    cx.notify();
-                }),
-            ),
-        );
-    }
-
-    let web_api_key = app.inputs.web_api_key.clone();
-    let has_key = app.store.config.has_web_api_key();
-    let (key_status, key_color) = if has_key {
-        ("已填写密钥", C_OK)
-    } else {
-        ("未填写密钥 — Web API 数据源无法使用", C_WARN)
-    };
-    let mut key_row = row()
-        .gap_2()
-        .flex_wrap()
-        .child(div().w(px(300.)).child(Input::new(&web_api_key)))
-        .child(
-            Button::new("webapi-test")
-                .label("测试")
-                .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-                    this.test_web_api_key();
-                    cx.notify();
-                })),
-        );
-    if app.key_check_busy {
-        key_row = key_row.child(dim("正在测试密钥…"));
-    }
-    key_row = key_row
-        .child(
-            Button::new("webapi-apply")
-                .label("免费申请")
-                .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-                    if let Err(err) = launch::open_external(API_KEY_PAGE) {
-                        this.toast_error(format!("无法打开浏览器：{err}"));
-                    }
-                    cx.notify();
-                })),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(key_color))
-                .child(key_status),
-        );
-
     page = page
-        .child(field("数据源", sources))
-        .child(hint(
-            "Web API 直接返回服务器名、地图与人数，无需等待 UDP 探测。",
+        .child(field(
+            "数据源",
+            div()
+                .text_sm()
+                .text_color(rgb(C_TEXT))
+                .child("DayZ SA Launcher 社区 API"),
         ))
-        .child(field("Web API 密钥", key_row))
+        .child(hint(
+            "服务器列表固定来自 DayZ SA Launcher 社区 API：无需密钥，一次请求即返回名称、地图、人数与模组列表；之后只用 A2S 逐台测速。",
+        ))
         .child(number_field(
             cx,
             "预取条数",
             "num-limit",
-            app.store.config.web_api_limit.to_string(),
-            "范围 10–200 台，作为请求的 limit 参数发送；上限越大返回越慢。",
+            app.store.config.prefetch_limit.to_string(),
+            "范围 10–200 台，用于社区列表返回后的 A2S 测速；越大覆盖越全，刷新也越慢。",
             limit_minus,
             limit_plus,
-        ))
-        .child(hint(format!(
-            "密钥可免费申请：{API_KEY_PAGE}。也可以设置环境变量 STEAM_WEB_API_KEY，但配置文件里的值优先；与其他设置一样，密钥以明文 JSON 保存。"
-        )));
+        ));
 
     // ------------------------------------------- 模组订阅与下载（Steam）
     page = page.child(section("模组订阅与下载（Steam）"));
