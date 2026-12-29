@@ -10,22 +10,16 @@ use std::time::Duration;
 
 use dayz_core::directory::{fetch_directory, refresh_batch};
 use dayz_core::dzsa::{DzsaClient, DzsaDirectory};
-use dayz_core::master::MasterClient;
 use dayz_core::mods::{ModLibrary, ModSettings};
 use dayz_core::news::{NewsClient, NewsItem};
 use dayz_core::query::{query_server, QueryOptions};
 use dayz_core::server::{ServerAddr, ServerFilter, ServerInfo, SortKey};
 use dayz_core::steam::GameInstall;
-use dayz_core::webapi::{ServerSource, WebApiClient};
 use dayz_core::workshop::{WorkshopClient, WorkshopItem};
 
 /// How the browser was asked to build its list.
 #[derive(Clone, Debug)]
 pub struct BrowserRequest {
-    pub app_id: u32,
-    /// Web API client when a key is available (`None` = master server only).
-    pub web_api: Option<WebApiClient>,
-    pub source: ServerSource,
     /// Options used for the background `A2S_INFO` refresh.
     pub opts: QueryOptions,
     pub workers: usize,
@@ -38,7 +32,7 @@ pub struct BrowserRequest {
 }
 
 pub enum Msg {
-    /// The directory responded: rows (Web API) or plain addresses (master).
+    /// The community directory responded with the complete server list.
     Directory(Result<Box<dayz_core::directory::Directory>, String>),
     /// One server finished its browser query.
     BatchItem(Box<ServerInfo>),
@@ -52,8 +46,6 @@ pub enum Msg {
     Mods(Box<ModLibrary>),
     /// News feed finished.
     News(Result<Vec<NewsItem>, String>),
-    /// `GetServerList` smoke test from the Settings tab.
-    KeyCheck(Result<String, String>),
     /// Workshop metadata for a server's mod list finished.
     ModMeta {
         ids: Vec<u64>,
@@ -93,21 +85,15 @@ where
     thread::spawn(job);
 }
 
-/// Ask Steam for the server list, then refresh a slice of it over UDP.
+/// Ask the DayZ SA Launcher community API for the server list, then measure
+/// the latency of a slice of it over UDP.
 ///
-/// With a Web API key the list already carries names, maps and player counts,
-/// so the UI gets usable rows immediately (`Msg::Directory`) and the UDP sweep
-/// only measures ping and picks up changes (`Msg::BatchItem`).
+/// The community list already carries names, maps, player counts and mod
+/// lists, so the UI gets usable rows immediately (`Msg::Directory`) and the
+/// UDP sweep only measures ping and picks up changes (`Msg::BatchItem`).
 pub fn refresh_servers(tx: Sender<Msg>, request: BrowserRequest) {
     spawn(move || {
-        let master = MasterClient::new();
-        let directory = match fetch_directory(
-            request.app_id,
-            request.source,
-            request.web_api.as_ref(),
-            &DzsaClient::new(),
-            &master,
-        ) {
+        let directory = match fetch_directory(&DzsaClient::new()) {
             Ok(directory) => directory,
             Err(err) => {
                 let _ = tx.send(Msg::Directory(Err(err.to_string())));
@@ -115,18 +101,7 @@ pub fn refresh_servers(tx: Sender<Msg>, request: BrowserRequest) {
             }
         };
 
-        let mut rows = directory.infos();
-        if rows.is_empty() && !directory.addrs.is_empty() {
-            // The master server only knows addresses: build placeholder rows.
-            rows = directory
-                .addrs
-                .iter()
-                .map(|addr| ServerInfo {
-                    addr: addr.clone(),
-                    ..Default::default()
-                })
-                .collect();
-        }
+        let rows = directory.infos();
         let total = rows.len();
         if tx
             .send(Msg::Directory(Ok(Box::new(directory))))
@@ -216,27 +191,6 @@ pub fn scan_mods(
     });
 }
 
-/// Ask `IGameServersService/GetServerList/v1` for one page and report how many
-/// servers the key can see. Used by the "Test" button in Settings.
-pub fn test_web_api(tx: Sender<Msg>, client: WebApiClient, app_id: u32) {
-    spawn(move || {
-        let mut client = client;
-        client.limit = 100;
-        client.attempts = 2;
-        let result = client
-            .list(app_id)
-            .map(|entries| {
-                format!(
-                    "GetServerList OK — the key can see {} DayZ server(s) (first page of {})",
-                    entries.len(),
-                    client.limit
-                )
-            })
-            .map_err(|e| e.to_string());
-        let _ = tx.send(Msg::KeyCheck(result));
-    });
-}
-
 pub fn load_news(tx: Sender<Msg>) {
     spawn(move || {
         let result = NewsClient::new().fetch();
@@ -246,7 +200,7 @@ pub fn load_news(tx: Sender<Msg>) {
 
 /// Fetch Workshop metadata (title, size, update time, preview) for `ids`.
 ///
-/// Runs without a Web API key: `GetPublishedFileDetails` is public.
+/// `GetPublishedFileDetails` is public, so no key is needed.
 pub fn load_mod_meta(tx: Sender<Msg>, ids: Vec<u64>) {
     if ids.is_empty() {
         return;

@@ -13,15 +13,14 @@ use crate::launch::{LaunchFlags, LaunchMethod};
 use crate::mods::ModSettings;
 use crate::server::{ServerAddr, ServerFilter, SortKey};
 use crate::util;
-use crate::webapi::{self, ServerSource};
 
 pub const CONFIG_VERSION: u32 = 1;
 
-/// Allowed range of `web_api_limit` (servers prefetched from the Web API).
-pub const WEB_API_LIMIT_MIN: u32 = 10;
-pub const WEB_API_LIMIT_MAX: u32 = 200;
-/// Default for `web_api_limit`; inside the allowed range.
-pub const WEB_API_LIMIT_DEFAULT: u32 = 100;
+/// Allowed range of `prefetch_limit` (browser rows pinged over UDP).
+pub const PREFETCH_LIMIT_MIN: u32 = 10;
+pub const PREFETCH_LIMIT_MAX: u32 = 200;
+/// Default for `prefetch_limit`; inside the allowed range.
+pub const PREFETCH_LIMIT_DEFAULT: u32 = 100;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -62,15 +61,11 @@ pub struct Config {
     pub sort_desc: bool,
     pub query_timeout_ms: u64,
     pub query_workers: usize,
-    /// Where the server browser gets its list from.
-    pub server_source: ServerSource,
-    /// Steam Web API key (`IGameServersService`). Free from
-    /// <https://steamcommunity.com/dev/apikey>; `STEAM_WEB_API_KEY` is used when
-    /// this is empty.
-    pub web_api_key: String,
-    /// Upper bound of servers to prefetch from the Web API (clamped to
-    /// [`WEB_API_LIMIT_MIN`]..=[`WEB_API_LIMIT_MAX`]).
-    pub web_api_limit: u32,
+    /// Upper bound of browser rows prefetched (pinged over UDP) after the
+    /// community API returns the list (clamped to
+    /// [`PREFETCH_LIMIT_MIN`]..=[`PREFETCH_LIMIT_MAX`]).
+    #[serde(alias = "web_api_limit")]
+    pub prefetch_limit: u32,
     pub news_enabled: bool,
     pub close_on_launch: bool,
     /// When enabled, selecting a server that misses mods subscribes and
@@ -105,11 +100,7 @@ impl Default for Config {
             sort_desc: true,
             query_timeout_ms: 1200,
             query_workers: 16,
-            // Keyless, and the only source that carries the mod list while
-            // staying on HTTPS (most DayZ servers no longer answer A2S).
-            server_source: ServerSource::Dzsa,
-            web_api_key: String::new(),
-            web_api_limit: WEB_API_LIMIT_DEFAULT,
+            prefetch_limit: PREFETCH_LIMIT_DEFAULT,
             news_enabled: true,
             close_on_launch: false,
             auto_fetch_mods: false,
@@ -193,10 +184,9 @@ impl Config {
         self.player_name = self.player_name.trim().to_string();
         self.query_timeout_ms = self.query_timeout_ms.clamp(200, 10_000);
         self.query_workers = self.query_workers.clamp(1, 64);
-        self.web_api_key = self.web_api_key.trim().to_string();
-        self.web_api_limit = self
-            .web_api_limit
-            .clamp(WEB_API_LIMIT_MIN, WEB_API_LIMIT_MAX);
+        self.prefetch_limit = self
+            .prefetch_limit
+            .clamp(PREFETCH_LIMIT_MIN, PREFETCH_LIMIT_MAX);
         self.window_width = self.window_width.clamp(900.0, 3840.0);
         self.window_height = self.window_height.clamp(600.0, 2160.0);
         self.ui_scale = if self.ui_scale.is_finite() {
@@ -209,26 +199,6 @@ impl Config {
         self.history
             .sort_by_key(|a| std::cmp::Reverse(a.last_played));
         self.history.truncate(100);
-    }
-
-    /// The key actually used: config field, else `STEAM_WEB_API_KEY`.
-    pub fn effective_web_api_key(&self) -> Option<String> {
-        webapi::resolve_key(&self.web_api_key)
-    }
-
-    pub fn has_web_api_key(&self) -> bool {
-        self.effective_web_api_key().is_some()
-    }
-
-    /// A client for the configured source, if a key is available.
-    pub fn web_api_client(&self) -> Option<webapi::WebApiClient> {
-        let key = self.effective_web_api_key()?;
-        let mut client = webapi::WebApiClient::new(key);
-        client.limit = self.web_api_limit.max(1);
-        client.timeout = std::time::Duration::from_millis(
-            (self.query_timeout_ms * 4).clamp(4_000, 30_000),
-        );
-        Some(client)
     }
 
     pub fn is_favorite(&self, addr: &ServerAddr) -> bool {
