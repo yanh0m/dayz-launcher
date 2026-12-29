@@ -30,7 +30,7 @@ Windows 64 位版由 GitHub Actions 自动构建，发布在 [Releases](https://
 | --- | --- | --- |
 | 自动定位 Steam 与 DayZ 安装 | ✅ | Windows 注册表 `HKCU\Software\Valve\Steam`、`libraryfolders.vdf` 全库扫描、`appmanifest_221100.acf` 解析（buildid、体积、更新时间） |
 | 正式版 / 实验版切换 | ✅ | `221100`（DayZ）/ `1024020`（DayZ Experimental） |
-| 服务器浏览器 | ✅ | 主源 Steam Web API `IGameServersService/GetServerList/v1`（`community.steam-api.com`，`filter=\appid\221100`）拿目录；无 key 可选 **DayZ SA Launcher 社区 API**（`ServerSource::Dzsa`，一次返回全量服务器 + 模组列表，无需密钥）或旧 UDP 主服务器 |
+| 服务器浏览器 | ✅ | 唯一数据源 **DayZ SA Launcher 社区 API**（`https://dayzsalauncher.com/api/v1/launcher/servers/dayz`，免密钥，一次返回全量服务器 + 名称/地图/人数/模组列表） |
 | 服务器过滤 | ✅ | 名称/地图、人数下限、仅非空、仅非密码、仅官方 hive、仅第一人称、仅 BattlEye、去重、只看收藏/历史 |
 | 排序 | ✅ | 人数、名字、地图、ping、模组数量，升降序 |
 | 收藏与最近加入 | ✅ | 持久化到配置文件 |
@@ -59,10 +59,8 @@ dayz-launcher/
 │   │   ├── steam.rs    Steam 安装探测、库扫描、appmanifest 解析
 │   │   ├── a2s.rs      Source A2S_INFO / A2S_RULES（含 challenge 与多包重组）
 │   │   ├── rules.rs    DayZ rules blob 解码（模组列表）
-│   │   ├── webapi.rs   Steam Web API GetServerList/v1 客户端与解析
-│   │   ├── dzsa.rs     DayZ SA Launcher 社区 API（服务器目录 + 模组列表，免密钥）
-│   │   ├── directory.rs 目录组装：Web API / 社区 API / 主服务器源、A2S 合并、批量刷新
-│   │   ├── master.rs   Steam 主服务器目录分页（回退源）
+│   │   ├── dzsa.rs     DayZ SA Launcher 社区 API（唯一的服务器列表来源 + 模组列表，免密钥）
+│   │   ├── directory.rs 目录入口（社区 API）+ A2S 合并、批量刷新
 │   │   ├── query.rs    并发批量查询、端口探测
 │   │   ├── server.rs   ServerInfo / DayzTags / 过滤 / 排序
 │   │   ├── mods.rs     本地模组库、启用状态与顺序、与服务器需求比对
@@ -114,11 +112,8 @@ GUI 能做到的事，命令行都能做到，便于验证与脚本化：
 
 ```bash
 dayz detect                                   # Steam 库、DayZ 安装、buildid
-dayz servers                                  # 直接列目录（Web API，含名称/地图/人数）
-dayz servers --query --limit 30 --search chern # 再对命中项做 A2S 查询
-dayz servers --key <KEY> --limit 50           # 显式指定 Web API key
-dayz servers --source dzsa                    # 社区 API：无需 key，自带模组列表
-dayz servers --source master --query          # 退回旧 UDP 主服务器
+dayz servers                                  # 直接列目录（社区 API，含名称/地图/人数/模组）
+dayz servers --query --limit 30 --search chern # 再对命中项做 A2S 查询（测延迟）
 dayz servers --query --json                   # 机器可读输出
 dayz server 203.0.113.7:2302                  # 单服详情：先查社区 API，找不到再打 A2S
 dayz server 203.0.113.7:2302 --a2s            # 只用 A2S，跳过社区 API
@@ -181,9 +176,7 @@ dayz config                                   # 当前配置（JSON）
   "sort": "Players",
   "query_timeout_ms": 1500,
   "query_workers": 32,
-  "server_source": "Dzsa",
-  "web_api_key": "",
-  "web_api_limit": 100
+  "prefetch_limit": 100
 }
 ```
 
@@ -191,40 +184,9 @@ dayz config                                   # 当前配置（JSON）
 
 ## 7. 实现要点
 
-### 7.1 服务器列表从哪来
+### 7.1 服务器列表从哪来：只保留 DayZ SA Launcher 社区 API
 
-一共有三个可选的源，界面「设置 → 服务器源」与 CLI `--source` 都能切换：
-
-| 源 | 需要 key | 自带名称/人数 | 自带模组列表 |
-| --- | --- | --- | --- |
-| `WebApi`（Steam Web API） | 是 | 是 | 否（要 A2S_RULES） |
-| `Dzsa`（DayZ SA Launcher 社区 API） | 否 | 是 | **是** |
-| `Master`（旧 UDP 目录） | 否 | 否 | 否 |
-| `Auto` | 有 key 用 WebApi，否则 Master | — | — |
-
-#### Steam Web API（需要 key）
-
-`GET https://community.steam-api.com/IGameServersService/GetServerList/v1/`（HTTPS，不需要额外的客户端）：
-
-```
-GET https://community.steam-api.com/IGameServersService/GetServerList/v1/
-    ?key=<STEAM_WEB_API_KEY>&filter=\appid\221100&limit=100
-
--> {"response":{"servers":[{"addr":"1.2.3.4:27016","gameport":2302,"name":"...",
-     "map":"chernarusplus","players":45,"max_players":60,"gametype":"...",
-     "gamedir":"dayz","secure":true,"dedicated":true,"version":"1.28...",
-     "steamid":"...","region":255,"os":"w"}]}}
-```
-
-字段语义：`addr` 是 **查询端口**（A2S 用），`gameport` 才是玩家连接用的端口，启动器把这两者分开保存；`filter` 用反斜杠形式（`\appid\221100`，URL 编码为 `%5Cappid%5C221100`）。`limit` 可配置，范围为 10…200 台（默认 100）；配置里的值会在加载和保存时被钳制到这个范围。
-
-拿到条目后立刻就能显示名称、地图、人数——不必先打 UDP。随后再对选中的行并发发 `A2S_INFO`（`0xFF FF FF FF 54 "Source Engine Query" 0x00`）补全 ping、关键词与 rules 里的模组列表；A2S 结果覆盖 Web API 的字段，但空值不覆盖（Web API 已经给了地图时，不会被空应答清掉）。
-
-**API key 从哪来**：免费，登录后在 <https://steamcommunity.com/dev/apikey> 申请（域名随便填，比如 `localhost`）。填在 `Settings → Server browser → Steam Web API key`，或设环境变量 `STEAM_WEB_API_KEY`（配置文件优先）。界面上那个 `Test` 按钮会用 `limit=100` 真请求一次，告诉你这个 key 能看到多少台 DayZ 服务器。
-
-**没有 key 时**：`server_source = "WebApi"` 会明确报错并给出申请链接，不会静默返回空列表。不想申请 key 就用 `Dzsa`（默认，见下节）或 `Master`。
-
-#### DayZ SA Launcher 社区 API（默认，无需 key）
+服务器列表**只有一个来源**：DayZ SA Launcher 社区 API（`https://dayzsalauncher.com/api/v1/launcher/servers/dayz`，免密钥）。Steam Web API 的 `IGameServersService/GetServerList/v1` 与旧 UDP 主服务器目录已整体移除：`webapi.rs`、`master.rs` 两个模块被删除，配置里不再有 `server_source` 与 `web_api_key`，界面设置页也去掉了「数据源」切换和「Web API 密钥」输入框。
 
 `dzsa.rs`：
 
@@ -233,7 +195,7 @@ GET https://dayzsalauncher.com/api/v1/launcher/servers/dayz
 
 -> {"status":0,"result":[{"name":"...","endpoint":{"ip":"1.2.3.4","port":27296},
      "gamePort":27295,"map":"chernarusplus","players":45,"maxPlayers":60,
-     "password":false,"vac":true,"battlEye":true,"firstPersonOnly":true,
+     "password":false,"vac":true,"battLeye":true,"firstPersonOnly":true,
      "version":"1.30...","verdict":"verified","shard":"public",
      "time":"12:00","timeAcceleration":1,
      "mods":[{"name":"CF","steamWorkshopId":1559212036}, ...]}]}
@@ -242,22 +204,13 @@ GET https://dayzsalauncher.com/api/v1/launcher/servers/dayz
 一次返回十几 MB（实测约 9500 台服务器、18 万个模组条目），所以：
 
 - 请求在后台线程里做，GUI 期间照常可用；超时 45 秒、失败重试 2 次，返回 HTML 错误页会被识别成可读错误而不是 JSON 解析失败。
-- `endpoint` 是查询地址，`gamePort` 才是玩家连接端口，与 Web API 的 `addr`/`gameport` 语义一致；`DzsaDirectory` 按 `ip:gamePort` 去重（首个胜出）并同时按 `endpoint.port` 建索引，因为详情页拿到的地址既可能是游戏端口也可能是查询端口。
-- `verdict == "verified"` 记为已验证；`shard`、`time`、`timeAcceleration`、`1pp`、`battleye` 由 `keywords()` 合成 DayZ 风格的 keyword 串，所以详情页的标签与 Web API 源共用同一套渲染逻辑。
-- 模组列表直接来自 `mods[]`，**不再依赖 A2S**；只有社区 API 没有收录这个地址、且服务器也不回 `A2S_RULES` 时，模组列表才标记为「未公布」。
+- `endpoint` 是查询地址，`gamePort` 才是玩家连接端口；`DzsaDirectory` 按 `ip:gamePort` 去重（首个胜出）并同时按 `endpoint.port` 建索引，因为详情页拿到的地址既可能是游戏端口也可能是查询端口。
+- `verdict == "verified"` 记为已验证；`shard`、`time`、`timeAcceleration`、`1pp`、`battleye` 由 `keywords()` 合成 DayZ 风格的 keyword 串。
+- 模组列表直接来自 `mods[]`，**不依赖 A2S**；只有社区 API 没有收录这个地址、且服务器也不回 `A2S_RULES` 时，模组列表才标记为「未公布」。
 
-> 这是 **第三方社区项目**（dayzsalauncher.com），不是 Bohemia 官方接口，也没有 SLA 保证；官方启动器另有自己的后端。因此它被实现为一个可切换的源而不是唯一来源，出问题时切到 `WebApi` 或 `Master` 即可。
+**列表之后 A2S 只做两件事**：给按当前过滤/排序命中的前 `prefetch_limit` 台（设置里「预取条数」，10–200，默认 100）并发发 `A2S_INFO` 测延迟并刷新行数据；详情面板在社区 API 未收录时作为回退。A2S 永不用来发现服务器。
 
-#### 旧 UDP 主服务器
-
-旧目录的协议是：
-
-```
-请求  0x31 | region(0xFF=全部) | 上次最后一条 ip:port | "\appid\221100" | 0x00
-响应  0x66 | { ip(4) port(2, BE) } ... | 0.0.0.0:0
-```
-
-按最后一条地址翻页，直到收到终止项或达到上限。Master 源只有地址、没有名称和人数，所以必须逐个 `A2S_INFO` 才能填出列表——这正是 Web API 源更快的原因。
+> 这是 **第三方社区项目**（dayzsalauncher.com），不是 Bohemia 官方接口，也没有 SLA 保证。社区 API 不可用时启动器会给出可读的中文错误，仍可在「按地址直连」里手动输入服务器。
 
 ### 7.2 查询端口不是游戏端口（仅 A2S 回退路径）
 
@@ -316,17 +269,17 @@ DayZ 1.30 起 `no3rd` 这个 keyword 的语义发生了反转（DZG-1327）。�
 
 - 起因在服务器侧：很多 DayZ 服的 `A2S_INFO` 没有上报正确的 app id（常见是 `0`），Steam 的链接分发逻辑便判定「app id 无效」。
 - 本项目因此**不提供**「Steam 连接」按钮，也**不推荐**任何 `steam://connect` 路径；所有「加入服务器」入口都直接运行 `DayZ_BE.exe`（优先）或 `DayZ_x64.exe` 并附上 `-connect=<host> -port=<port>`，既不经过 Steam 的链接分发，也不经过会忽略连接参数的 `steam.exe -applaunch 221100`。
-- 诊断信息：`ServerInfo` 保留了 UDP 查询得到的 `reported_app_id` / `reported_game_id`（`Web API` / 社区 API 行没有这两个字段，为 `None`）。详情页在服务器上报的 app id 既不是 `221100` 也不是 `1024020` 时显示「上报的 App ID：未上报（A2S 为 0）」或「异常」，并提示改用「加入服务器」按钮。
+- 诊断信息：`ServerInfo` 保留了 UDP 查询得到的 `reported_app_id` / `reported_game_id`（社区 API 返回的行没有这两个字段，为 `None`）。详情页在服务器上报的 app id 既不是 `221100` 也不是 `1024020` 时显示「上报的 App ID：未上报（A2S 为 0）」或「异常」，并提示改用「加入服务器」按钮。
 - 地址栏仍然接受 `steam://connect/ip:port` 这种输入（`util::parse_host_port` 会剥掉前缀），只是启动器不再自己发这个 URL。
 
 ## 8. 测试与验证
 
 ```
-cargo test -p dayz-core             # 88 passed
+cargo test -p dayz-core             # 75 passed
 cargo test -p dayz-ui --test smoke  # 3 passed（gpui-kit 无头渲染 6 个 tab + 加入前弹窗）
 ```
 
-- **协议层**：`a2s.rs` / `rules.rs` / `query.rs` / `master.rs` 的编解码全部有字节级单测；`webapi.rs` 的 `GetServerList` JSON 解析、去重、URL 编码、HTML 错误页识别与 HTTP 状态码文案，以及 `directory.rs` 的多源选择与 A2S 合并策略，也都有单测；`query.rs` 里起了一个真实的回环 UDP 假服务器，走完 `challenge → info`、`challenge → rules → 模组列表` 全流程。`dzsa.rs` 用真实响应的结构做样本，覆盖服务器与模组解析、`ip:gamePort` 去重、按查询端口反查、vanilla 服务器（空模组但已确知）、未知地址、`status != 0` 与 HTML 错误页。
+- **协议层**：`a2s.rs` / `rules.rs` / `query.rs` 的编解码全部有字节级单测；`directory.rs` 的 A2S 合并策略也有单测；`query.rs` 里起了一个真实的回环 UDP 假服务器，走完 `challenge → info`、`challenge → rules → 模组列表` 全流程。`dzsa.rs` 用真实响应的结构做样本，覆盖服务器与模组解析、`ip:gamePort` 去重、按查询端口反查、vanilla 服务器（空模组但已确知）、未知地址、`status != 0` 与 HTML 错误页。
 - **文件解析**：`vdf.rs` / `steam.rs` / `mods.rs` 用临时目录搭出完整的 Steam 树（`libraryfolders.vdf`、`appmanifest_221100.acf`、`workshop/content/221100/<id>/meta.cpp`）验证探测与模组识别。
 - **启动命令**：`launch.rs` 覆盖每种 flag、模组拼接、密码与直连、Windows 引号转义。
 - **Steamworks 订阅/下载**：`steamugc.rs` 单测（`condition_covers_all_state_combinations`、`condition_labels_are_stable`、`ensure_report_helpers`、`formats_byte_sizes`、`timeout_and_paths`、`init_errors_are_explained_in_chinese`）覆盖：`ItemCondition::from_state` 对 `SUBSCRIBED`/`INSTALLED`/`NEEDS_UPDATE`/`DOWNLOADING`/`DOWNLOAD_PENDING` 组合的判定与中文标签、`EnsureReport` 计数（`total()`/`is_ok()`）、字节格式化、45 分钟超时判定、工坊内容目录推导，以及 Steam 初始化错误（客户端未运行 / 版本不匹配 / 未知）的中文说明。
@@ -334,16 +287,16 @@ cargo test -p dayz-ui --test smoke  # 3 passed（gpui-kit 无头渲染 6 个 tab
 - **界面**：`crates/dayz-ui/tests/smoke.rs` 用 gpui-kit 的 `#[gpui_kit::test]` 在无显示器环境下真实构建窗口视图并绘制全部页面（6 个 tab、空/有列表、加入前模组弹窗），保证 UI 代码不会 panic。
 - **服务器 app id 诊断**：`server.rs` 的单测覆盖 `reported_app_id_ok()` 对 `221100` / `1024020` / `0`（未上报）与异常值的判定，供详情页的「上报的 App ID」行使用。
 - **端到端**：`dayz-cli` 在伪造的 Steam 树上实测 `detect` / `mods` / `launch --dry-run`，输出与预期命令行一致。
-- **真机 GUI 冒烟（egui 时期）**：`cargo build -p dayz-launcher` 链接出可执行文件后，在 Xvfb + Mesa llvmpipe 下真实启动，用 XTest 依次点开 6 个标签页，进程存活无 panic，截图见上。**gpui-kit 版本在无显示器的沙箱里只做了编译与无头绘制测试（`cargo test -p dayz-ui`），未做真实 GPU 渲染截图。**状态栏显示 `DayZ 版本：16442330　模组 1 个 · 共 46 B`，与伪造的 `appmanifest` 一致；六页中文文案渲染正常，字体来自 `/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc`（设置页可见）。无 key 状态点「获取服务器列表」，状态栏右侧给出中文的可操作提示，而不是空白页。
+- **真机 GUI 冒烟（egui 时期）**：`cargo build -p dayz-launcher` 链接出可执行文件后，在 Xvfb + Mesa llvmpipe 下真实启动，用 XTest 依次点开 6 个标签页，进程存活无 panic，截图见上。**gpui-kit 版本在无显示器的沙箱里只做了编译与无头绘制测试（`cargo test -p dayz-ui`），未做真实 GPU 渲染截图。**状态栏显示 `DayZ 版本：16442330 模组 1 个 · 共 46 B`，与伪造的 `appmanifest` 一致；六页中文文案渲染正常，字体来自 `/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc`（设置页可见）。无 key 状态点「获取服务器列表」，状态栏右侧给出中文的可操作提示，而不是空白页。
 - **模组元数据与下载**：`workshop.rs` 的 `GetPublishedFileDetails` 解析、去重分批、缓存命中/未命中与空请求短路；`modlist.rs` 的状态合并（已装/停用/缺失）、名称回退链（API 标题 → rules 名 → 本地名）、`-mod=` 只取已启用；`steamugc.rs` 的状态映射与初始化错误中文提示（见上一条）。真实网络已验证该接口：`1559212036` 返回 `result=1`、`title="CF"`、`file_size=538560`、`time_updated=1791897978`；不存在的 id 返回 `result=9` 且无标题，与解析逻辑一致。
 - **Steamworks 运行时未实跑**：开发沙箱没有 Steam 客户端（也没有显示环境），`SteamUgc::init` / `subscribe_item` / `download_item` 的运行时行为没有在真机验证；链接本机 Steam 客户端所需的 `libsteam_api.so`（Linux）与 `steam_api64.dll`（Windows，随发布 zip 一起分发）在 CI 构建中真实链接通过。真机请先在设置页点「检测 Steam 连接」确认。
-- **真实网络**：DZSA 社区 API 实测可用（见 §7.1、§9 第 3 条）；`ureq` 的 `Response::into_string()` 有 10 MB 上限而目录约 15 MB，所以 `dzsa.rs` 用 `into_reader()` 流式读完再解析，并对「读完 body 前超时」同样重试；`ISteamNews` 接口实测可用，GUI 的 News 页与 `dayz news` 都拿到了 2026-12 的真实新闻条目（最新一条为 2026-12-03 的 “Brace for the Cold Sale!”，共 7 条），下面的 News 截图就是这一页；沙箱出站网络时好时坏，请求失败时启动器会在状态栏给出可读的网络错误而不是空白页。`IGameServersService/GetServerList/v1` 也真实联通：无 key 时给出「未配置 key + 申请链接」的可操作提示；用假 key 时 Steam 真的回了 `HTTP 403 Forbidden`，启动器把它翻译成「检查这个 key」，而不是抛栈或空白页。本沙箱内 `hl2master.steampowered.com` 不解析、UDP 出站被阻断，所以主服务器与 A2S 只做了协议层与回环测试。
+- **真实网络**：DZSA 社区 API 实测可用（见 §7.1、§9 第 3 条）；`ureq` 的 `Response::into_string()` 有 10 MB 上限而目录约 15 MB，所以 `dzsa.rs` 用 `into_reader()` 流式读完再解析，并对「读完 body 前超时」同样重试；`ISteamNews` 接口实测可用，GUI 的 News 页与 `dayz news` 都拿到了 2026-12 的真实新闻条目（最新一条为 2026-12-03 的 “Brace for the Cold Sale!”，共 7 条），下面的 News 截图就是这一页；沙箱出站网络时好时坏，请求失败时启动器会在状态栏给出可读的网络错误而不是空白页。本沙箱 UDP 出站被阻断，所以 A2S 只做了协议层与回环测试。
 
 ## 9. 已知限制
 
 1. **未在 Windows 上实机验证**。开发环境是无显示器的 Linux 沙箱：注册表读取、`steam.exe -applaunch`、`DayZ_BE.exe` 路径、Steam 客户端的模组挂载行为均按官方文档与公开协议实现，未做真机回归。连 `cargo check --target x86_64-pc-windows-msvc` 都做不了（`ring` 的 C 代码需要 MSVC 的 `lib.exe`，沙箱里没有），所以 `#[cfg(windows)]` 那几段（`reg query` 读 Steam 路径、`CREATE_NO_WINDOW` 启动标志）只经过人工审阅。首次在 Windows 上运行时请先看 `Parameters` 页的 `Command line preview` 确认参数。
-2. **没有有效的 key，`GetServerList` 的成功路径未在真机验证**。开发沙箱里 `community.steam-api.com`（HTTPS）可达，无 key 与错 key 两条失败分支都已实测（后者是 Steam 返回的真实 403），但手上没有有效 key，所以「一串真实条目被解析成列表」这一步目前只有单元测试样本覆盖。你填上自己的 key 后点一次 `Test` 就能确认。走 `Dzsa` 源则不需要 key。
-3. **A2S 与主服务器仍未与真实服务器联调**：沙箱 UDP 出站被阻断、`hl2master.steampowered.com` 不解析，这两部分只有协议单测与回环 UDP 测试。这也是把 `Dzsa` 设为默认源的原因：服务器详情与模组列表都走 HTTPS，不再依赖 UDP。DZSA 的在线请求已在本沙箱实测：`dayz servers` 返回 9572 台服务器并自带模组数（0.3 s 级别响应约 10–15 s），`dayz server <addr>` 与 `dayz mods --server <addr>` 在社区 API 命中时完全不发 UDP 就能列出 18 个模组与工坊元数据。
+2. **服务器列表完全依赖第三方社区 API**：列表来源只有 DayZ SA Launcher 社区 API，它停服或未收录某台服务器时，启动器就看不到那台服务器（仍可在「按地址直连」手动输入地址）。DZSA 的在线请求已在本沙箱实测：`dayz servers` 返回 9572 台服务器并自带模组数（0.3 s 级别响应约 10–15 s），`dayz server <addr>` 与 `dayz mods --server <addr>` 在社区 API 命中时完全不发 UDP 就能列出 18 个模组与工坊元数据。
+3. **A2S 仍未与真实服务器联调**：沙箱 UDP 出站被阻断，A2S 只有协议单测与回环 UDP 测试；因此延迟（ping）在真机上是否都能测出未验证，社区 API 返回的行在测速前 `ping_ms` 为 0。
 4. **「订阅」依赖本机 Steam 客户端**：`ISteamUGC::SubscribeItem` 只能通过 Steamworks SDK 在运行中的 Steam 客户端内生效，因此启动器必须与已登录的 Steam 同机运行，且账号需拥有 DayZ；工坊物品属于付费游戏内容，未拥有的账号会被 Steam 拒绝。订阅后 Steam 会把模组下载到 `steamapps/workshop/content/221100/<id>` 并保持更新，取消订阅需在 Steam 客户端操作。没有 Steam 客户端时启动器只做本地比对与工坊页跳转，不会伪造订阅。
 5. **Steamworks 订阅/下载未在真机验证**：开发沙箱没有 Steam 客户端（也无显示环境），`SteamUgc::init`、`subscribe_item`、`download_item` 与 `DownloadItemResult` 回调只做了编译与单元测试。Windows 发布 zip 已包含 `steam_api64.dll`（缺失时启动器无法启动，优先检查它是否与 `dayz-launcher.exe` 同目录）。**加入服务器改为直连 `DayZ_BE.exe` / `DayZ_x64.exe` 同样未在真实 Windows 上验证**，但不再经过官方启动器这一点是由 `steam.exe -applaunch` 的已知行为决定的。
 6. 只有当社区 API 未收录该服务器、且它不回 `A2S_RULES` 时，启动器才无法得知所需模组；此时不猜测、不自动下载。
@@ -358,7 +311,7 @@ MIT，见 [LICENSE](LICENSE)。
 
 ## English summary
 
-A native DayZ launcher written in Rust with [gpui-kit](https://github.com/longbridge/gpui-kit) (GPUI 0.3) — no Electron, no webview. It scans Steam libraries for DayZ, pulls the server list from `IGameServersService/GetServerList/v1` on the Steam Web API (`community.steam-api.com`) or, without any key, from the community DayZ SA Launcher API (`https://dayzsalauncher.com/api/v1/launcher/servers/dayz`, which also carries each server's mod list so no A2S round-trip is needed); A2S_INFO/A2S_RULES remain as the fallback for addresses the community API does not know, reconciles it with locally installed Workshop items, and launches the game with the right `-mod=`, `-connect=`, `-name=` and graphics/logging flags: a plain "Play" goes through `steam -applaunch 221100` unless you pick direct launch, while **joining a server always runs `DayZ_BE.exe`/`DayZ_x64.exe` directly**, because Steam hands `-applaunch` to the official launcher, which drops `-connect`/`-port`. Mismatched mods are listed in a dialog before joining, with local install state, update detection and a one-click download/update button.
+A native DayZ launcher written in Rust with [gpui-kit](https://github.com/longbridge/gpui-kit) (GPUI 0.3) — no Electron, no webview. It scans Steam libraries for DayZ and pulls the server list from the community DayZ SA Launcher API (`https://dayzsalauncher.com/api/v1/launcher/servers/dayz`, keyless, and it also carries each server's mod list so no A2S round-trip is needed) — the Steam Web API `GetServerList` and the legacy master-server sources have been removed; A2S_INFO/A2S_RULES are used only to measure latency for the prefetched rows and as the fallback for addresses the community API does not know, reconciles it with locally installed Workshop items, and launches the game with the right `-mod=`, `-connect=`, `-name=` and graphics/logging flags: a plain "Play" goes through `steam -applaunch 221100` unless you pick direct launch, while **joining a server always runs `DayZ_BE.exe`/`DayZ_x64.exe` directly**, because Steam hands `-applaunch` to the official launcher, which drops `-connect`/`-port`. Mismatched mods are listed in a dialog before joining, with local install state, update detection and a one-click download/update button.
 
 ```bash
 cargo test                     # 99 core tests + headless UI smoke tests
@@ -370,4 +323,4 @@ Mods are handled in three steps: the community API's `mods[].steamWorkshopId` (o
 
 Subscription is real (not forged): Steamworks' `ISteamUGC::SubscribeItem` works from any SDK client linked to the local Steam client, so after subscribing Steam treats the item exactly like a manual subscription and keeps it updated. Requirements: Steam is running and logged in on the same machine, the account owns DayZ, and on Windows `steam_api64.dll` sits next to `dayz-launcher.exe` (shipped in the release zip). Where an item still cannot be fetched, the dialog's Workshop button opens the item page for a manual subscription.
 
-Known gaps: never run on Windows in this environment (registry lookup, `-applaunch`, BattlEye paths are implemented from documentation but untested on a real machine); no successful `GetServerList` call was possible here because no API key was available (the failure paths were verified against the live endpoint); and the Steamworks path could not be exercised in the sandbox (no Steam client here), so `SteamUgc::init`, `subscribe_item`, `download_item` and the `DownloadItemResult` callback are compile-checked and unit tested (state mapping, report counts, timeout, Chinese init-error messages) but a real subscription/download is unverified on a real machine. Direct launch when joining a server is likewise untested on real Windows, though the `-applaunch` behaviour it avoids is documented.
+Known gaps: never run on Windows in this environment (registry lookup, `-applaunch`, BattlEye paths are implemented from documentation but untested on a real machine); the server list now depends solely on the third-party DayZ SA Launcher community API; and the Steamworks path could not be exercised in the sandbox (no Steam client here), so `SteamUgc::init`, `subscribe_item`, `download_item` and the `DownloadItemResult` callback are compile-checked and unit tested (state mapping, report counts, timeout, Chinese init-error messages) but a real subscription/download is unverified on a real machine. Direct launch when joining a server is likewise untested on real Windows, though the `-applaunch` behaviour it avoids is documented.
