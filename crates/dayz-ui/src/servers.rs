@@ -301,7 +301,7 @@ fn table(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
             .gap_2()
             .child(div().text_lg().child("还没有服务器"))
             .child(div().max_w(px(460.)).child(hint(
-                "点击上方按钮，启动器会向 Steam Web API 或 DayZ SA Launcher 社区 API 请求全部 DayZ 服务器（含名称、人数与模组列表），再逐台测速。",
+                "点击上方按钮，启动器会向 DayZ SA Launcher 社区 API 请求全部 DayZ 服务器（含名称、人数与模组列表），再逐台测速。",
             )))
             .child(
                 Button::new("browse-empty")
