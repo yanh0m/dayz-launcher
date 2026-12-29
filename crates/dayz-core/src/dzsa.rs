@@ -18,7 +18,7 @@
 //!
 //! This is a *third party* community service: it is not run by Bohemia and it
 //! only knows servers that submitted themselves to it. When an address is
-//! missing the launcher falls back to the Steam Web API row it already has.
+//! missing the launcher falls back to a direct `A2S` query instead.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -30,7 +30,6 @@ use crate::error::{Error, Result};
 use crate::rules::{DayzMod, ServerRules};
 use crate::server::{DayzTags, ServerAddr, ServerInfo};
 use crate::util;
-use crate::webapi::ServerEntry;
 
 /// Public JSON directory of DayZ servers (14 MB, one request per session).
 pub const DZSA_SERVERS_URL: &str = "https://dayzsalauncher.com/api/v1/launcher/servers/dayz";
@@ -140,29 +139,6 @@ impl DzsaServer {
         }
     }
 
-    /// Same row as a [`ServerEntry`], so `Directory` can serve both sources.
-    pub fn to_entry(&self) -> ServerEntry {
-        ServerEntry {
-            app_id: crate::DAYZ_APP_ID,
-            addr: self.addr.clone(),
-            query_port: self.query_port,
-            name: self.name.clone(),
-            map: self.map.clone(),
-            game_dir: "dayz".to_string(),
-            game_type: self.keywords(),
-            players: self.players,
-            max_players: self.max_players,
-            bots: 0,
-            password: self.password,
-            secure: self.battleye,
-            dedicated: true,
-            version: self.version.clone(),
-            os: "w".to_string(),
-            region: 0,
-            steam_id: String::new(),
-        }
-    }
-
     /// Rules are attached when the row is built, so callers that only keep the
     /// entry still get the mod list from [`DzsaDirectory::rules_for`].
     pub fn matches(&self, addr: &ServerAddr) -> bool {
@@ -221,10 +197,6 @@ impl DzsaDirectory {
         let mut infos: Vec<ServerInfo> = self.servers.iter().map(DzsaServer::to_info).collect();
         crate::server::sort_servers(&mut infos, crate::server::SortKey::Players, true);
         infos
-    }
-
-    pub fn entries(&self) -> Vec<ServerEntry> {
-        self.servers.iter().map(DzsaServer::to_entry).collect()
     }
 }
 
