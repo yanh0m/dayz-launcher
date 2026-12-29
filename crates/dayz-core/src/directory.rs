@@ -1,135 +1,50 @@
-//! One entry point for the server browser: pick a directory source, fetch the
-//! list and (optionally) fill in anything the directory could not tell us.
+//! One entry point for the server browser: fetch the DayZ SA Launcher
+//! community list and (optionally) fill in anything it could not tell us.
 //!
-//! * [`ServerSource::WebApi`] — `IGameServersService/GetServerList/v1`. One
-//!   HTTPS call returns addresses *and* metadata, so the UI can render a sorted
-//!   list instantly. `A2S_INFO` is only used as a refresh / fallback.
-//! * [`ServerSource::Master`] — the legacy UDP directory, addresses only.
-//! * [`ServerSource::Dzsa`] — the DayZ SA Launcher community API. No key, and
-//!   the payload already contains the mod list, so details need no UDP.
-//! * [`ServerSource::Auto`] — Web API when a key exists, otherwise the master
-//!   server.
+//! The community API (<https://dayzsalauncher.com>) is the only list source:
+//! one keyless HTTPS request returns addresses *and* metadata (name, map,
+//! player counts, version, mod list), so the browser can render and rank rows
+//! instantly. `A2S_INFO` is used afterwards only to measure latency and to
+//! refresh rows, never to discover servers.
 
 use crate::dzsa::{DzsaClient, DzsaDirectory};
-use crate::error::{Error, Result};
-use crate::master::MasterClient;
+use crate::error::Result;
 use crate::query::{query_batch, QueryOptions};
-use crate::server::{sort_servers, ServerInfo, SortKey};
-use crate::webapi::{ServerSource, WebApiClient};
+use crate::server::ServerInfo;
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-/// Server list + how it was obtained.
+/// Label shown wherever the UI or CLI names the list source.
+pub const SOURCE_LABEL: &str = "DayZ SA Launcher 社区 API";
+
+/// Server list plus the parsed community directory behind it.
 #[derive(Debug)]
 pub struct Directory {
-    pub source: ServerSource,
-    /// Entries from the Web API, already de-duplicated. Empty for the master
-    /// server source.
-    pub entries: Vec<crate::webapi::ServerEntry>,
-    /// Bare addresses (master server, or derived from `entries`).
-    pub addrs: Vec<crate::server::ServerAddr>,
-    /// Full community directory when the list came from (or was enriched by)
-    /// the DayZ SA Launcher API; used to resolve details and mod lists.
-    pub dzsa: Option<DzsaDirectory>,
+    pub dzsa: DzsaDirectory,
 }
 
 impl Directory {
     pub fn len(&self) -> usize {
-        self.entries
-            .len()
-            .max(self.addrs.len())
-            .max(self.dzsa.as_ref().map(|d| d.len()).unwrap_or(0))
+        self.dzsa.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.dzsa.is_empty()
     }
 
     /// Pre-filled rows for the browser; `ping_ms` is still 0 (unmeasured).
-    ///
-    /// With the DayZ SA Launcher directory the rows already carry `rules`
-    /// (the mod list), so the browser can show mod counts without UDP.
+    /// Every row already carries `rules` (the mod list), so the browser can
+    /// show mod counts without a single UDP packet.
     pub fn infos(&self) -> Vec<ServerInfo> {
-        if let Some(dzsa) = &self.dzsa {
-            return dzsa.infos();
-        }
-        let mut infos: Vec<ServerInfo> = self
-            .entries
-            .iter()
-            .map(|entry| entry.to_info())
-            .collect();
-        sort_servers(&mut infos, SortKey::Players, true);
-        infos
+        self.dzsa.infos()
     }
 }
 
-/// Which source a request will really use, given the config.
-pub fn resolved_source(source: ServerSource, has_key: bool) -> ServerSource {
-    match source {
-        ServerSource::Auto => {
-            if has_key {
-                ServerSource::WebApi
-            } else {
-                ServerSource::Master
-            }
-        }
-        other => other,
-    }
-}
-
-/// Rules for one address: the community directory first (no UDP), A2S as the
-/// last resort for servers nobody published.
-pub fn rules_from_dzsa(dzsa: Option<&DzsaDirectory>, addr: &crate::server::ServerAddr) -> Option<crate::rules::ServerRules> {
-    dzsa.and_then(|directory| directory.rules_for(addr))
-}
-
-/// Fetch the DayZ server directory.
-pub fn fetch_directory(
-    app_id: u32,
-    source: ServerSource,
-    web_api: Option<&WebApiClient>,
-    dzsa: &DzsaClient,
-    master: &MasterClient,
-) -> Result<Directory> {
-    let effective = resolved_source(source, web_api.is_some());
-    match effective {
-        ServerSource::WebApi => {
-            let Some(client) = web_api else {
-                return Err(Error::config(
-                    "no Steam Web API key configured. Add one in Settings (free at \
-                     https://steamcommunity.com/dev/apikey), set STEAM_WEB_API_KEY, \
-                     or switch the server source to the master server.",
-                ));
-            };
-            let entries = client.list(app_id)?;
-            let addrs = entries.iter().map(|entry| entry.addr.clone()).collect();
-            Ok(Directory {
-                source: ServerSource::WebApi,
-                entries,
-                addrs,
-                dzsa: None,
-            })
-        }
-        ServerSource::Dzsa => {
-            let directory = dzsa.fetch()?;
-            Ok(Directory {
-                addrs: directory.servers.iter().map(|s| s.addr.clone()).collect(),
-                entries: directory.entries(),
-                source: ServerSource::Dzsa,
-                dzsa: Some(directory),
-            })
-        }
-        ServerSource::Master | ServerSource::Auto => {
-            let addrs = master.list(app_id)?;
-            Ok(Directory {
-                source: ServerSource::Master,
-                entries: Vec::new(),
-                addrs,
-                dzsa: None,
-            })
-        }
-    }
+/// Fetch the DayZ server list. The community API is the only source: no Steam
+/// Web API key, no master server, no UDP discovery.
+pub fn fetch_directory(dzsa: &DzsaClient) -> Result<Directory> {
+    Ok(Directory { dzsa: dzsa.fetch()? })
 }
 
 /// Merge freshly queried `A2S_INFO` results into directory rows.
@@ -226,35 +141,6 @@ mod tests {
             max_players: 60,
             ..Default::default()
         }
-    }
-
-    #[test]
-    fn auto_source_needs_a_key_for_the_web_api() {
-        assert_eq!(
-            resolved_source(ServerSource::Auto, true),
-            ServerSource::WebApi
-        );
-        assert_eq!(
-            resolved_source(ServerSource::Auto, false),
-            ServerSource::Master
-        );
-        assert_eq!(
-            resolved_source(ServerSource::Master, true),
-            ServerSource::Master
-        );
-    }
-
-    #[test]
-    fn web_api_without_key_is_reported_clearly() {
-        let err = fetch_directory(
-            crate::DAYZ_APP_ID,
-            ServerSource::WebApi,
-            None,
-            &DzsaClient::new(),
-            &MasterClient::new(),
-        )
-        .unwrap_err();
-        assert!(err.to_string().contains("Web API key"), "{err}");
     }
 
     #[test]

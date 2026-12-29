@@ -9,10 +9,8 @@
 //! * [`vdf`]      — the small Valve KeyValues parser used by Steam files
 //! * [`a2s`]      — Valve A2S packet encoding/decoding (info, rules, split packets)
 //! * [`rules`]    — DayZ's binary `A2S_RULES` blob (mod list, required build, ...)
-//! * [`master`]   — the legacy Steam master-server UDP directory
-//! * [`directory`] — pick a directory source and merge query results
-//! * [`webapi`]   — `IGameServersService/GetServerList/v1` (HTTPS server list)
-//! * [`dzsa`]     — DayZ SA Launcher community API (details + mod lists, no UDP)
+//! * [`directory`] — the server list (DayZ SA Launcher community API) + merges
+//! * [`dzsa`]     — DayZ SA Launcher community API (the only list source)
 //! * [`query`]    — high level server query (info + rules + ping)
 //! * [`server`]   — server model, keyword interpretation, filtering/sorting
 //! * [`workshop`] — Steam Workshop metadata
@@ -27,7 +25,6 @@ pub mod directory;
 pub mod dzsa;
 pub mod error;
 pub mod launch;
-pub mod master;
 pub mod modlist;
 pub mod mods;
 pub mod news;
@@ -38,7 +35,6 @@ pub mod steam;
 pub mod steamugc;
 pub mod util;
 pub mod vdf;
-pub mod webapi;
 pub mod workshop;
 
 pub use config::{Config, ConfigStore};
@@ -53,7 +49,6 @@ pub use rules::{DayzMod, ServerRules};
 pub use server::{DayzTags, ServerAddr, ServerFilter, ServerInfo, SortKey};
 pub use steam::{GameInstall, SteamInstall};
 pub use steamugc::{EnsureReport, ItemCondition, SteamUgc, UgcEvent};
-pub use webapi::{ServerEntry, WebApiClient};
 pub use workshop::{WorkshopCache, WorkshopClient, WorkshopItem};
 
 /// Steam application id of the DayZ client.

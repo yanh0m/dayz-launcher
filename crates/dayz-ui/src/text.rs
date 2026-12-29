@@ -7,7 +7,6 @@
 use dayz_core::launch::LaunchMethod;
 use dayz_core::mods::{ModPlan, ModSource};
 use dayz_core::server::{Perspective, SortKey};
-use dayz_core::webapi::ServerSource;
 
 pub fn method(method: LaunchMethod) -> &'static str {
     match method {
@@ -21,15 +20,6 @@ pub fn method_short(method: LaunchMethod) -> &'static str {
     match method {
         LaunchMethod::Steam => "Steam",
         LaunchMethod::Direct => "直接运行",
-    }
-}
-
-pub fn source(source: ServerSource) -> &'static str {
-    match source {
-        ServerSource::WebApi => "Steam Web API",
-        ServerSource::Master => "主服务器（UDP）",
-        ServerSource::Auto => "先用 Web API，失败再回退主服务器",
-        ServerSource::Dzsa => "DayZ SA Launcher 社区 API（无需密钥，含模组列表）",
     }
 }
 

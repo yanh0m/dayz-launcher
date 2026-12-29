@@ -2,6 +2,14 @@
 
 ## v0.1.0
 
+### 服务器列表只保留 DayZ SA Launcher 社区 API
+
+- **移除 Steam Web API 与旧 UDP 主服务器**：删除 `dayz-core/src/webapi.rs`（`IGameServersService/GetServerList/v1` 客户端、`ServerSource`、`ServerEntry`）和 `dayz-core/src/master.rs`，`directory::fetch_directory` 现在只接受一个 `&DzsaClient`，始终返回社区 API 的目录。
+- **配置**：移除 `server_source` 与 `web_api_key`；`web_api_limit` 更名为 `prefetch_limit`（保留 serde 别名，旧配置可继续读取，取值仍钳制在 10–200）。它现在表示社区列表返回后用于 A2S 测速/刷新的服务器条数，默认 100，并真正接入浏览器刷新流程（此前浏览器固定用 400）。
+- **界面**：设置页去掉「数据源」四选项切换与「Web API 密钥」输入框/测试/申请按钮，改为一行固定的「DayZ SA Launcher 社区 API」数据源说明；「预取条数」保留为 A2S 测速条数。服务器空列表提示、状态栏 toast 文案同步更新。
+- **CLI**：`dayz servers` 移除 `--source`、`--web-api`、`--master`、`--key`，固定请求社区 API；帮助文本与日志同步更新。
+- **测试/文档**：删除 Web API 与主服务器相关单测（`cargo test -p dayz-core` 现为 75 passed）；README 第 7.1 节、已知限制、项目结构与英文简介同步重写。
+
 ### 模组订阅与下载改走 Steamworks SDK（取代 SteamCMD）
 
 - **移除 SteamCMD 方案**：删除 `dayz-core/src/steamcmd.rs`、配置项 `steamcmd_path` / `steamcmd_login` / `steamcmd_password`，以及设置页的 SteamCMD 路径、账号、密码、一次性令牌与「检测」按钮。不再需要安装 SteamCMD，也不再把 Steam 账号密码写进 `config.json`。
@@ -16,7 +24,7 @@
 ### 界面重绘（gpui-kit）
 
 - 整个图形界面（`crates/dayz-ui`）与窗口壳（`crates/dayz-launcher`）从 egui / eframe 迁移到 **gpui-kit 1.1（GPUI 0.3）**，CPU 渲染换成 GPU 渲染。
-- 功能与中文文案保持不变：6 个标签页（开始游戏 / 服务器 / 模组 / 启动参数 / 新闻 / 设置）、加入前服务器模组弹窗（本地状态、需更新检测、下载/更新按钮）、后台任务线程与 toast、设置页全部字段（含服务器源、Web API 密钥、预取条数 10–200、界面缩放 0.80–1.60）；SteamCMD 相关字段随后已在文首的 Steamworks 改造中移除。
+- 功能与中文文案保持不变：6 个标签页（开始游戏 / 服务器 / 模组 / 启动参数 / 新闻 / 设置）、加入前服务器模组弹窗（本地状态、需更新检测、下载/更新按钮）、后台任务线程与 toast、设置页全部字段（含界面缩放 0.80–1.60；服务器源与 Web API 密钥字段随后已在文首的「只保留社区 API」改造中移除，预取条数保留为 A2S 测速条数）。
 - 界面字体改由 gpui-kit 系统主题字体渲染，移除 `dayz-ui/src/fonts.rs` 的自定义字体探测；`dayz-ui/src/joindialog.rs` 合并进 GPUI 视图层。
 - 冒烟测试改为 gpui-kit 的 `#[gpui_kit::test]`（`crates/dayz-ui/tests/smoke.rs`，新增 `gpui-kit` 的 `test-support` 开发依赖），无显示器下真实建窗并绘制 6 个标签页与加入前弹窗。
 - 依赖变化：移除 `egui`、`eframe`，新增 `gpui-kit = "1.1"`；`rust-version` 提到 1.85；`Cargo.lock` 同步更新。

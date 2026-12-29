@@ -14,7 +14,8 @@
 5. **未在 Windows 上实机验证**：注册表定位 Steam、`steam.exe -applaunch`、`DayZ_BE.exe` 直连路径均按文档实现。
 6. **Steamworks 订阅/下载未在真机验证**：`steamugc.rs` 的状态映射、计数、超时与初始化错误文案有单测，Linux/Windows 链接在 CI 中通过；但开发沙箱没有 Steam 客户端，`SteamUgc::init`、`SubscribeItem`、`DownloadItem` 与 `DownloadItemResult` 回调没有真机实跑。
 7. **订阅依赖本机 Steam 客户端**：`ISteamUGC::SubscribeItem` 需与已登录且拥有 DayZ 的 Steam 同机运行；没有 Steam 客户端时只做本地比对与工坊页跳转。Windows 运行时 `steam_api64.dll` 必须与 `dayz-launcher.exe` 同目录（发布 zip 已包含）。
-8. **A2S / 主服务器** 依赖 UDP，沙箱出站被阻断，仅协议单测与回环 UDP 测试。
+8. **A2S 测速** 依赖 UDP，沙箱出站被阻断，仅协议单测与回环 UDP 测试；社区 API 返回的行在测速前延迟显示为未测量。
+   - **服务器列表只有第三方社区 API 一个来源**（DayZ SA Launcher，dayzsalauncher.com）：它停服或未收录某台服务器时列表里就没有这台服务器（仍可按地址直连手动输入）；已移除 Steam Web API `GetServerList` 与旧 UDP 主服务器回退。
 9. **Steam `steam://connect/` 链接失效**（官方缺陷，Bohemia T180671）：很多服务器上报的 app id 为 0；本项目因此只用 `-connect=` 直连，不提供 Steam 连接按钮。
 10. **服务器未公布模组列表时** 无法核对模组，不猜测也不自动下载。
 11. **CI 与本地环境不同**：沙箱无 clippy 组件，clippy 检查在 GitHub Actions 上进行。
