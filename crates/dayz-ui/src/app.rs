@@ -19,7 +19,6 @@ use dayz_core::rules::ServerRules;
 use dayz_core::server::{ServerAddr, ServerFilter, ServerInfo, SortKey};
 use dayz_core::steam::{self, GameInstall, SteamInstall};
 use dayz_core::steamugc::{self, SteamUgc};
-use dayz_core::webapi::ServerSource;
 use dayz_core::workshop::{WorkshopCache, WorkshopItem};
 use dayz_core::ConfigStore;
 
@@ -29,11 +28,6 @@ use gpui_kit::component::Theme;
 use gpui_kit::*;
 
 use crate::tasks::{self, Msg, Worker};
-
-/// How many directory rows the background sweep asks over UDP. The Web API
-/// already delivered names and player counts, so this is a comfort limit, not
-/// a data requirement.
-pub const MAX_UDP_REFRESH: usize = 400;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -95,7 +89,6 @@ pub struct Inputs {
     pub dayz_root: Entity<InputState>,
     pub extra_args: Entity<InputState>,
     pub player_name: Entity<InputState>,
-    pub web_api_key: Entity<InputState>,
     pub profile_dir: Entity<InputState>,
     pub battleye_path: Entity<InputState>,
     pub mod_filter: Entity<InputState>,
@@ -126,8 +119,6 @@ pub struct DayzApp {
     pub browser_done: usize,
     /// Directory rows still to be refreshed over UDP.
     pub browser_pending: usize,
-    /// Which directory produced the current list.
-    pub browser_source: Option<ServerSource>,
     /// DayZ SA Launcher community directory (details + mod lists, no UDP).
     pub dzsa: Option<DzsaDirectory>,
     pub dzsa_busy: bool,
@@ -141,7 +132,6 @@ pub struct DayzApp {
     pub news: Vec<NewsItem>,
     pub news_busy: bool,
 
-    pub key_check_busy: bool,
     pub mods_busy: bool,
     /// Workshop metadata cache, shared across servers (no API key needed).
     pub mod_meta: WorkshopCache,
@@ -250,12 +240,6 @@ impl DayzApp {
                 "幸存者",
                 store.config.player_name.clone(),
             ),
-            web_api_key: new_secret(
-                window,
-                cx,
-                "32 位十六进制字符串",
-                store.config.web_api_key.clone(),
-            ),
             profile_dir: new_input(
                 window,
                 cx,
@@ -292,7 +276,6 @@ impl DayzApp {
             browser_total: 0,
             browser_done: 0,
             browser_pending: 0,
-            browser_source: None,
             dzsa: None,
             dzsa_busy: false,
             dzsa_error: None,
@@ -301,7 +284,6 @@ impl DayzApp {
             join_dialog: None,
             news: Vec::new(),
             news_busy: false,
-            key_check_busy: false,
             mods_busy: false,
             mod_meta: WorkshopCache::new(),
             mod_meta_busy: None,
@@ -371,10 +353,6 @@ impl DayzApp {
             }),
             (self.inputs.player_name.clone(), |this, text| {
                 this.store.config.player_name = text;
-                this.store.mark_dirty();
-            }),
-            (self.inputs.web_api_key.clone(), |this, text| {
-                this.store.config.web_api_key = text;
                 this.store.mark_dirty();
             }),
             (self.inputs.profile_dir.clone(), |this, text| {
@@ -452,7 +430,6 @@ impl DayzApp {
             || self.details_busy
             || self.mods_busy
             || self.news_busy
-            || self.key_check_busy
             || self.dzsa_busy
             || self.mod_download_busy.is_some()
             || self.mod_meta_busy.is_some();
@@ -549,22 +526,8 @@ impl DayzApp {
             match msg {
                 Msg::Directory(Ok(directory)) => {
                     self.servers = directory.infos();
-                    let master_only = directory.source == ServerSource::Master;
-                    if master_only && self.servers.is_empty() {
-                        self.servers = directory
-                            .addrs
-                            .iter()
-                            .map(|addr| ServerInfo {
-                                addr: addr.clone(),
-                                ..Default::default()
-                            })
-                            .collect();
-                    }
-                    self.browser_source = Some(directory.source);
-                    if directory.dzsa.is_some() {
-                        self.dzsa = directory.dzsa.clone();
-                        self.dzsa_error = None;
-                    }
+                    self.dzsa = Some(directory.dzsa.clone());
+                    self.dzsa_error = None;
                     self.selected = None;
                     self.details = None;
                     self.browser_total = self.servers.len();
@@ -595,9 +558,7 @@ impl DayzApp {
                         self.toast_ok(format!(
                             "共收到 {} 个服务器（来源：{}）",
                             self.servers.len(),
-                            self.browser_source
-                                .map(crate::text::source)
-                                .unwrap_or("Steam")
+                            dayz_core::directory::SOURCE_LABEL
                         ));
                     }
                     self.rebuild_view();
@@ -664,13 +625,6 @@ impl DayzApp {
                     self.mods_busy = false;
                     self.store.config.mods.sync(&library.mods);
                     self.mods = *library;
-                }
-                Msg::KeyCheck(result) => {
-                    self.key_check_busy = false;
-                    match result {
-                        Ok(text) => self.toast_ok(text),
-                        Err(err) => self.toast_error(format!("密钥测试失败：{err}")),
-                    }
                 }
                 Msg::News(result) => {
                     self.news_busy = false;
@@ -749,57 +703,23 @@ impl DayzApp {
         if self.browser_busy {
             return;
         }
-        let source = self.store.config.server_source;
-        let web_api = self.store.config.web_api_client();
-        if source == ServerSource::WebApi && web_api.is_none() {
-            self.toast_error(format!(
-                "IGameServersService/GetServerList 需要一个 Steam Web API 密钥。请到「设置」\
-                 填写（免费申请：{}），或把服务器数据源改为主服务器。",
-                dayz_core::webapi::API_KEY_PAGE
-            ));
-            return;
-        }
         self.browser_busy = true;
         self.browser_total = 0;
         self.browser_done = 0;
         self.browser_pending = 0;
-        self.browser_source = None;
 
         let mut opts = QueryOptions::browser();
         opts.timeout =
             Duration::from_millis(self.store.config.query_timeout_ms.clamp(200, 5000));
         let request = tasks::BrowserRequest {
-            app_id: self.store.config.app_id,
-            web_api,
-            source,
             opts,
             workers: self.store.config.query_workers.clamp(1, 64),
             filter: self.filter.clone(),
             sort: self.sort,
             sort_desc: self.sort_desc,
-            max_query: MAX_UDP_REFRESH,
+            max_query: self.store.config.prefetch_limit as usize,
         };
         tasks::refresh_servers(self.worker.sender(), request);
-    }
-
-    /// Validate the configured Steam Web API key against the live endpoint.
-    pub fn test_web_api_key(&mut self) {
-        if self.key_check_busy {
-            return;
-        }
-        let Some(client) = self.store.config.web_api_client() else {
-            self.toast_error(format!(
-                "请先填写密钥（免费申请：{}），或设置环境变量 STEAM_WEB_API_KEY。",
-                dayz_core::webapi::API_KEY_PAGE
-            ));
-            return;
-        };
-        self.key_check_busy = true;
-        tasks::test_web_api(
-            self.worker.sender(),
-            client,
-            self.store.config.app_id,
-        );
     }
 
     pub fn select_server(&mut self, addr: ServerAddr) {
