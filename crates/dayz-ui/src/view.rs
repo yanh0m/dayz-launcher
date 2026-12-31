@@ -1,8 +1,9 @@
-//! Window chrome drawn with GPUI Kit: the top tab bar, the status bar, the
-//! toast and the «加入服务器» overlay.
+//! Window chrome drawn with GPUI Kit: the blue top navigation bar, the left
+//! sidebar (player card + launch button + info), the canvas hosting the
+//! current tab, the status bar, the toast and the «加入服务器» overlay.
 //!
 //! Every tab lives in its own module (`panels` and `servers`) and returns an
-//! `AnyElement`; this file only arranges them and owns the shared palette.
+//! `AnyElement`; this file arranges them and owns the shared light palette.
 
 use dayz_core::modlist::ModState;
 use dayz_core::util;
@@ -12,27 +13,31 @@ use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::{DayzApp, Tab};
+use crate::app::{DayzApp, SidebarSeg, Tab};
 use crate::panels;
 use crate::servers;
+use crate::text;
 
 // ------------------------------------------------------------------ palette
 //
-// The launcher keeps its own dark palette instead of the component theme so
-// the look stays identical on every platform.
+// Light PCL2-style palette: white cards on a soft blue canvas, one accent
+// blue for navigation and the primary action.
 
-pub(crate) const C_BG: u32 = 0x131519;
-pub(crate) const C_PANEL: u32 = 0x1a1d23;
-pub(crate) const C_PANEL2: u32 = 0x222630;
-pub(crate) const C_BORDER: u32 = 0x2c313c;
-pub(crate) const C_TEXT: u32 = 0xe6e9ef;
-pub(crate) const C_MUTED: u32 = 0x8b94a5;
-pub(crate) const C_FAINT: u32 = 0x6b7383;
-pub(crate) const C_ACCENT: u32 = 0x4c8dff;
-pub(crate) const C_OK: u32 = 0x5cd67a;
-pub(crate) const C_WARN: u32 = 0xe8b25c;
-pub(crate) const C_ERR: u32 = 0xf07178;
-pub(crate) const C_SELECTED: u32 = 0x24344d;
+pub(crate) const C_BG: u32 = 0xeaf2fd;
+pub(crate) const C_PANEL: u32 = 0xffffff;
+pub(crate) const C_PANEL2: u32 = 0xf3f7fd;
+pub(crate) const C_BORDER: u32 = 0xdce6f3;
+pub(crate) const C_BORDER2: u32 = 0xc9d8eb;
+pub(crate) const C_TEXT: u32 = 0x263346;
+pub(crate) const C_MUTED: u32 = 0x70829a;
+pub(crate) const C_FAINT: u32 = 0x98a8bc;
+pub(crate) const C_ACCENT: u32 = 0x2c7be5;
+pub(crate) const C_ACCENT_DARK: u32 = 0x1e69ce;
+pub(crate) const C_ACCENT_SOFT: u32 = 0xeaf2ff;
+pub(crate) const C_OK: u32 = 0x2fa85a;
+pub(crate) const C_WARN: u32 = 0xd98a1e;
+pub(crate) const C_ERR: u32 = 0xd9564d;
+pub(crate) const C_SELECTED: u32 = 0xeaf2ff;
 
 // ------------------------------------------------------------------ helpers
 
@@ -101,6 +106,29 @@ pub(crate) fn stepper(
         .child(Button::new((id, 1usize)).label("+").compact().on_click(plus))
 }
 
+/// Two-column "label — value" line in the sidebar info list.
+fn info_row(label: &'static str, value: impl Into<SharedString>) -> Div {
+    row()
+        .justify_between()
+        .gap_2()
+        .w_full()
+        .py_1()
+        .child(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(rgb(C_MUTED))
+                .child(label),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .child(value.into()),
+        )
+}
+
 // --------------------------------------------------------------- the window
 
 impl Render for DayzApp {
@@ -113,9 +141,8 @@ impl Render for DayzApp {
             Tab::Play => panels::play(self, cx),
             Tab::Servers => servers::tab(self, cx),
             Tab::Mods => panels::mods(self, cx),
-            Tab::Parameters => panels::parameters(self, cx),
-            Tab::News => panels::news(self, cx),
             Tab::Settings => panels::settings(self, cx),
+            Tab::More => panels::news(self, cx),
         };
 
         let mut root = col()
@@ -125,26 +152,38 @@ impl Render for DayzApp {
             .text_color(rgb(C_TEXT))
             .text_sm()
             .child(self.top_bar(cx))
-            .child(div().flex_1().min_h_0().w_full().child(body))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(self.sidebar(cx))
+                    .child(div().flex_1().min_w_0().h_full().min_h_0().child(body)),
+            )
             .child(self.status_bar());
 
         if let Some(toast) = self.toast.as_ref() {
-            let color = if toast.error { C_ERR } else { C_OK };
             root = root.child(
                 div()
                     .absolute()
-                    .bottom(px(40.))
-                    .right(px(16.))
-                    .max_w(px(560.))
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .bg(rgb(C_PANEL2))
-                    .border_1()
-                    .border_color(rgb(color))
-                    .text_sm()
-                    .text_color(rgb(C_TEXT))
-                    .child(toast.text.clone()),
+                    .bottom(px(42.))
+                    .left(px(0.))
+                    .right(px(0.))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .max_w(px(620.))
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .bg(rgb(0x263346))
+                            .text_xs()
+                            .text_color(rgb(0xffffff))
+                            .child(toast.text.clone()),
+                    ),
             );
         }
 
@@ -171,85 +210,558 @@ impl DayzApp {
         }
     }
 
+    /// Blue navigation bar: brand, five tabs and the save shortcut.
     fn top_bar(&mut self, cx: &mut Context<Self>) -> Div {
         let mut bar = row()
             .flex_none()
-            .h(px(54.))
-            .px_4()
+            .h(px(44.))
+            .px_3()
             .gap_1()
-            .bg(rgb(C_PANEL))
-            .border_b_1()
-            .border_color(rgb(C_BORDER))
+            .bg(rgb(C_ACCENT))
             .child(
                 row()
                     .gap_2()
-                    .mr_6()
+                    .mr_3()
+                    .pr_3()
+                    .border_r_1()
+                    .border_color(rgba(0xffffff45))
                     .child(
                         div()
-                            .text_xl()
+                            .w(px(22.))
+                            .h(px(22.))
+                            .rounded_md()
+                            .bg(rgb(0xffffff))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(C_ACCENT))
-                            .child("DAYZ"),
+                            .child("DZ"),
                     )
-                    .child(dim("启动器")),
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xffffff))
+                            .child("DayZ 启动器"),
+                    ),
             );
 
         for (index, (tab, label)) in Tab::ALL.iter().enumerate() {
             let tab = *tab;
-            let button = Button::new(("tab", index)).label(*label);
-            let button = if self.tab == tab {
-                button.primary()
-            } else {
-                button.ghost()
-            };
-            bar = bar.child(button.on_click(cx.listener(
-                move |this, _: &ClickEvent, _window, cx| {
+            let active = self.tab == tab;
+            let mut chip = div()
+                .id(("top-tab", index))
+                .h(px(28.))
+                .px_3()
+                .flex()
+                .items_center()
+                .rounded_md()
+                .text_sm()
+                .child(*label)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
                     this.tab = tab;
+                    this.nick_editing = false;
                     cx.notify();
-                },
-            )));
+                }));
+            if active {
+                chip = chip
+                    .bg(rgba(0xffffff30))
+                    .text_color(rgb(0xffffff))
+                    .font_weight(FontWeight::SEMIBOLD);
+            } else {
+                chip = chip
+                    .text_color(rgb(0xd9e8fc))
+                    .hover(|style| style.bg(rgba(0xffffff1f)));
+            }
+            bar = bar.child(chip);
         }
 
-        let player = if self.store.config.player_name.trim().is_empty() {
-            "幸存者".to_string()
-        } else {
-            self.store.config.player_name.clone()
-        };
-
-        let mut tail = row().gap_3().child(div().flex_1());
+        let mut tail = row().gap_2().child(div().flex_1());
         if self.store.dirty {
             tail = tail.child(
                 div()
                     .text_xs()
-                    .text_color(rgb(C_WARN))
+                    .text_color(rgb(0xffe7a3))
                     .child("有未保存的更改"),
             );
         }
-        tail = tail
-            .child(dim(format!("玩家：{player}")))
-            .child(
-                Button::new("top-save")
-                    .label("保存设置")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.save_config();
-                        cx.notify();
-                    })),
-            );
+        tail = tail.child(
+            div()
+                .id("top-save")
+                .h(px(26.))
+                .px_3()
+                .flex()
+                .items_center()
+                .rounded_md()
+                .bg(rgba(0xffffff26))
+                .text_color(rgb(0xffffff))
+                .text_xs()
+                .child("保存设置")
+                .hover(|style| style.bg(rgba(0xffffff45)))
+                .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                    this.save_config();
+                    cx.notify();
+                })),
+        );
 
         bar.child(tail)
     }
 
-    fn status_bar(&self) -> Div {
-        let game = match &self.install {
-            Some(install) => format!("DayZ：{}", install.root.display()),
-            None => "未检测到 DayZ".to_string(),
+    /// The 304px left column: player/config switch, account card, the big
+    /// launch button, quick actions, the info list and the readiness line.
+    fn sidebar(&mut self, cx: &mut Context<Self>) -> Div {
+        let player = {
+            let raw = self.store.config.player_name.trim();
+            if raw.is_empty() {
+                "幸存者".to_string()
+            } else {
+                raw.to_string()
+            }
         };
-        let mods = format!(
-            "模组 {} 个 · 占用 {} · 已启用 {} 个",
-            self.mods.mods.len(),
-            util::format_bytes(self.mods.total_size()),
-            self.mods.enabled().len()
+        let initial = player
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().collect::<String>())
+            .unwrap_or_else(|| "S".to_string());
+        let enabled = self.mods.enabled().len();
+        let mod_total = self.mods.mods.len();
+        let method = text::method_short(self.store.config.launch_method);
+        let profile = {
+            let raw = self.store.config.flags.profile_dir.trim();
+            if raw.is_empty() {
+                "默认".to_string()
+            } else {
+                raw.to_string()
+            }
+        };
+        let game_path = self
+            .install
+            .as_ref()
+            .map(|i| i.root.display().to_string())
+            .unwrap_or_else(|| "未检测到".to_string());
+        let size_text = match self.install.as_ref().map(|i| i.size_on_disk).filter(|s| *s > 0) {
+            Some(size) => util::format_bytes(size),
+            None => "—".to_string(),
+        };
+        let last_server = self.store.config.last_server.clone();
+        let seg = self.sidebar_seg;
+        let editing = self.nick_editing;
+
+        let mut side = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(304.))
+            .h_full()
+            .bg(rgb(C_PANEL))
+            .border_r_1()
+            .border_color(rgb(C_BORDER))
+            .p_3()
+            .gap_3();
+
+        // ---- 玩家 / 配置 分段
+        let mut seg_box = row().gap_1().w_full().bg(rgb(C_PANEL2)).rounded_md().p_1();
+        for (index, (which, label)) in [
+            (SidebarSeg::Player, "玩家"),
+            (SidebarSeg::Config, "配置"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let which = *which;
+            let mut chip = div()
+                .id(("side-seg", index))
+                .flex_1()
+                .h(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_sm()
+                .text_xs()
+                .child(*label)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                    this.sidebar_seg = which;
+                    this.nick_editing = false;
+                    cx.notify();
+                }));
+            if seg == which {
+                chip = chip
+                    .bg(rgb(C_PANEL))
+                    .text_color(rgb(C_ACCENT))
+                    .font_weight(FontWeight::SEMIBOLD);
+            } else {
+                chip = chip.text_color(rgb(C_MUTED));
+            }
+            seg_box = seg_box.child(chip);
+        }
+        side = side.child(seg_box);
+
+        // ---- 账号卡片
+        let avatar = div()
+            .w(px(36.))
+            .h(px(36.))
+            .flex_none()
+            .rounded_full()
+            .bg(rgb(C_ACCENT_SOFT))
+            .border_1()
+            .border_color(rgb(C_BORDER2))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(C_ACCENT))
+            .child(initial);
+
+        let mut account = col()
+            .gap_2()
+            .w_full()
+            .p_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(rgb(C_BORDER))
+            .bg(rgb(C_PANEL2));
+
+        if seg == SidebarSeg::Player {
+            let head = if editing {
+                let input = self.inputs.player_name.clone();
+                row()
+                    .gap_1()
+                    .w_full()
+                    .child(div().flex_1().min_w_0().child(Input::new(&input)))
+                    .child(
+                        Button::new("nick-save")
+                            .label("保存")
+                            .compact()
+                            .primary()
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, window, cx| {
+                                    let value = this
+                                        .inputs
+                                        .player_name
+                                        .read(cx)
+                                        .value()
+                                        .trim()
+                                        .to_string();
+                                    if value.is_empty() {
+                                        this.toast_error("昵称不能为空");
+                                        cx.notify();
+                                        return;
+                                    }
+                                    this.store.config.player_name = value.clone();
+                                    this.store.mark_dirty();
+                                    this.save_config();
+                                    this.nick_editing = false;
+                                    let state = this.inputs.player_name.clone();
+                                    state.update(cx, |state, cx| {
+                                        state.set_value(value, window, cx)
+                                    });
+                                    cx.notify();
+                                },
+                            )),
+                    )
+                    .child(
+                        Button::new("nick-cancel")
+                            .label("取消")
+                            .compact()
+                            .ghost()
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, window, cx| {
+                                    this.nick_editing = false;
+                                    let restore = this.nick_backup.clone();
+                                    this.store.config.player_name = restore.clone();
+                                    let state = this.inputs.player_name.clone();
+                                    state.update(cx, |state, cx| {
+                                        state.set_value(restore, window, cx)
+                                    });
+                                    cx.notify();
+                                },
+                            )),
+                    )
+            } else {
+                row()
+                    .gap_1()
+                    .w_full()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(player.clone()),
+                    )
+                    .child(
+                        Button::new("nick-edit")
+                            .label("编辑")
+                            .compact()
+                            .ghost()
+                            .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                this.nick_backup = this.store.config.player_name.clone();
+                                this.nick_editing = true;
+                                cx.notify();
+                            })),
+                    )
+            };
+
+            account = account
+                .child(
+                    row()
+                        .items_start()
+                        .gap_2()
+                        .child(avatar)
+                        .child(
+                            col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(head)
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(C_MUTED))
+                                        .child("离线昵称 · 已就绪"),
+                                ),
+                        ),
+                )
+                .child(
+                    row()
+                        .gap_2()
+                        .w_full()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(rgb(C_BORDER))
+                        .child(
+                            col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(
+                                    div().text_xs().text_color(rgb(C_MUTED)).child("启动方式"),
+                                )
+                                .child(div().text_xs().child(method)),
+                        )
+                        .child(
+                            col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(
+                                    div().text_xs().text_color(rgb(C_MUTED)).child("配置目录"),
+                                )
+                                .child(div().text_xs().truncate().child(profile.clone())),
+                        ),
+                );
+        } else {
+            account = account
+                .child(
+                    row()
+                        .items_start()
+                        .gap_2()
+                        .child(avatar)
+                        .child(
+                            col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child("默认配置"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(C_MUTED))
+                                        .child("DayZ 启动配置"),
+                                ),
+                        ),
+                )
+                .child(
+                    row()
+                        .gap_2()
+                        .w_full()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(rgb(C_BORDER))
+                        .child(
+                            col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(
+                                    div().text_xs().text_color(rgb(C_MUTED)).child("玩家昵称"),
+                                )
+                                .child(div().text_xs().truncate().child(player.clone())),
+                        )
+                        .child(
+                            col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(div().text_xs().text_color(rgb(C_MUTED)).child("模组"))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .child(format!("{enabled} 个已启用")),
+                                ),
+                        ),
+                );
+        }
+        side = side.child(account);
+
+        // ---- 主启动按钮
+        side = side.child(
+            div()
+                .id("side-start")
+                .w_full()
+                .h(px(64.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .rounded_lg()
+                .bg(rgb(C_ACCENT))
+                .hover(|style| style.bg(rgb(C_ACCENT_DARK)))
+                .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                    this.launch(None, String::new());
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(0xffffff))
+                        .child("启动游戏"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(0xd7e7fc))
+                        .child(format!("DayZ · {method} · {enabled} 个模组")),
+                ),
         );
+
+        // ---- 快捷按钮
+        side = side.child(
+            row()
+                .gap_2()
+                .w_full()
+                .child(
+                    div().flex_1().child(
+                        Button::new("side-config")
+                            .label("启动配置")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                this.tab = Tab::Settings;
+                                cx.notify();
+                            })),
+                    ),
+                )
+                .child(
+                    div().flex_1().child(
+                        Button::new("side-mods")
+                            .label(format!("模组 {enabled}"))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                this.tab = Tab::Mods;
+                                cx.notify();
+                            })),
+                    ),
+                ),
+        );
+
+        // ---- 信息列表
+        let last_row: AnyElement = match &last_server {
+            Some(addr) => {
+                let addr = addr.clone();
+                Button::new("side-last")
+                    .label(addr.to_string())
+                    .compact()
+                    .link()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                        this.request_join(addr.clone(), String::new());
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }
+            None => div()
+                .text_xs()
+                .text_color(rgb(C_FAINT))
+                .child("—")
+                .into_any_element(),
+        };
+
+        side = side
+            .child(div().h(px(1.)).w_full().bg(rgb(C_BORDER)))
+            .child(
+                col()
+                    .gap_1()
+                    .w_full()
+                    .child(info_row("游戏路径", game_path))
+                    .child(info_row("磁盘占用", size_text))
+                    .child(info_row(
+                        "模组状态",
+                        format!("已启用 {enabled} 个 / 共 {mod_total} 个"),
+                    ))
+                    .child(
+                        row()
+                            .justify_between()
+                            .gap_2()
+                            .w_full()
+                            .py_1()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_xs()
+                                    .text_color(rgb(C_MUTED))
+                                    .child("上次服务器"),
+                            )
+                            .child(last_row),
+                    ),
+            );
+
+        // ---- 底部就绪行
+        side = side.child(div().flex_1()).child(
+            row()
+                .justify_between()
+                .w_full()
+                .pt_2()
+                .border_t_1()
+                .border_color(rgb(C_BORDER))
+                .child(
+                    row()
+                        .gap_1()
+                        .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(rgb(C_OK)))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(C_OK))
+                                .child("启动就绪"),
+                        ),
+                )
+                .child(
+                    Button::new("side-save")
+                        .label("保存设置")
+                        .compact()
+                        .ghost()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                            this.save_config();
+                            this.toast_ok("设置已保存");
+                            cx.notify();
+                        })),
+                ),
+        );
+
+        side
+    }
+
+    /// White status bar pinned to the bottom of the window.
+    fn status_bar(&self) -> Div {
+        let enabled = self.mods.enabled().len();
+        let total = self.mods.mods.len();
         let saved = if self.store.dirty {
             "设置尚未保存".to_string()
         } else {
@@ -261,7 +773,7 @@ impl DayzApp {
 
         let mut bar = row()
             .flex_none()
-            .h(px(28.))
+            .h(px(30.))
             .px_4()
             .gap_4()
             .bg(rgb(C_PANEL))
@@ -269,8 +781,7 @@ impl DayzApp {
             .border_color(rgb(C_BORDER))
             .text_xs()
             .text_color(rgb(C_MUTED))
-            .child(div().child(game))
-            .child(div().child(mods))
+            .child(div().child(format!("模组校验完成 · {enabled}/{total} 已启用")))
             .child(div().child(saved));
 
         if self.browser_busy {
@@ -283,7 +794,13 @@ impl DayzApp {
         }
 
         bar.child(div().flex_1())
-            .child(dim(concat!("v", env!("CARGO_PKG_VERSION"))))
+            .child(
+                row()
+                    .gap_1()
+                    .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(rgb(C_OK)))
+                    .child(div().text_color(rgb(C_OK)).child("就绪")),
+            )
+            .child(div().child(concat!("v", env!("CARGO_PKG_VERSION"))))
     }
 
     /// The modal «加入服务器» dialog: the server's required Workshop mods and
@@ -508,7 +1025,7 @@ impl DayzApp {
             body = body.child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0xd2c896))
+                    .text_color(rgb(C_MUTED))
                     .child(util::truncate_chars(log, 300)),
             );
         }
@@ -516,7 +1033,7 @@ impl DayzApp {
             body = body.child(
                 div()
                     .text_xs()
-                    .text_color(rgb(0xe6a078))
+                    .text_color(rgb(C_ERR))
                     .child(format!("工坊信息读取失败：{err}")),
             );
         }
