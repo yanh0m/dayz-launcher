@@ -814,7 +814,6 @@ impl DayzApp {
         let name = self.server_name(&addr);
         let installing = self.mod_download_busy.is_some();
         let meta_busy = self.mod_meta_busy.is_some();
-        let installs_found = self.install.is_some();
         let filter = self.mod_filter.trim().to_lowercase();
         let log = self.mod_download_log.clone();
         let meta_error = self.mod_meta_error.clone();
