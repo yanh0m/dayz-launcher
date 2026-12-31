@@ -1,0 +1,45 @@
+name: Clippy report
+
+# 临时诊断工作流：把 clippy 的完整输出发成 PR 评论，方便在不登录的情况下读取。
+on:
+  push:
+    branches: [fix/clippy-unused-var]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  clippy-report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Linux GUI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xkb-dev \
+            libx11-xcb-dev libxrandr-dev libxi-dev libxcursor-dev \
+            libfontconfig1-dev libfreetype-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev
+      - name: Use official crates.io index
+        shell: bash
+        run: rm -f .cargo/config.toml
+      - uses: Swatinem/rust-cache@v2
+      - name: Run clippy and report
+        shell: bash
+        run: |
+          set +e
+          cargo clippy -p dayz-core -p dayz-ui -p dayz-cli -- -D warnings > /tmp/clippy.txt 2>&1
+          code=$?
+          echo "" >> /tmp/clippy.txt
+          echo "clippy exit code: $code" >> /tmp/clippy.txt
+          head -c 55000 /tmp/clippy.txt > /tmp/clippy_report.txt
+          gh pr comment 3 --repo yanh0m/dayz-launcher --body-file /tmp/clippy_report.txt || true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
