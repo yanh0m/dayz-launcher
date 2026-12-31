@@ -419,26 +419,101 @@ pub fn play(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
 
 // ------------------------------------------------------------------ Mods tab
 
-pub fn mods(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
-    let mut page = col().id("mods-page").size_full().p_4().gap_2();
+/// 本地模组是否落后于创意工坊（与加入前弹窗同一套判定）。
+fn mod_outdated(
+    module: &dayz_core::mods::InstalledMod,
+    meta: Option<&dayz_core::workshop::WorkshopItem>,
+) -> bool {
+    let Some(meta) = meta else {
+        return false;
+    };
+    meta.is_available()
+        && meta.time_updated > 0
+        && module.updated > 0
+        && meta.time_updated > module.updated
+}
 
+pub fn mods(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
+    let mut page = col()
+        .id("mods-page")
+        .size_full()
+        .overflow_y_scroll()
+        .p_4()
+        .gap_3();
+
+    let workshop_total = app.mods.mods.iter().filter(|m| m.id > 0).count();
+    let outdated = app.outdated_mod_ids().len();
+
+    // ------------------------------------------------------------ 统计条
+    let stat = |label: &'static str, value: String, color: u32| -> Div {
+        col()
+            .gap_1()
+            .flex_1()
+            .min_w_0()
+            .child(div().text_xs().text_color(rgb(C_MUTED)).child(label))
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(color))
+                    .child(value),
+            )
+    };
+    page = page.child(
+        card().child(
+            row()
+                .gap_4()
+                .w_full()
+                .child(stat("已安装模组", format!("{workshop_total} 个"), C_TEXT))
+                .child(stat(
+                    "需要更新",
+                    format!("{outdated} 个"),
+                    if outdated > 0 { C_WARN } else { C_TEXT },
+                ))
+                .child(stat(
+                    "本地占用",
+                    util::format_bytes(app.mods.total_size()),
+                    C_TEXT,
+                )),
+        ),
+    );
+
+    // ------------------------------------------------------------ 工具条
+    let update_label = if outdated > 0 {
+        format!("全部更新（{outdated}）")
+    } else {
+        "全部更新".to_string()
+    };
     let mut toolbar = row()
         .gap_2()
         .flex_wrap()
         .w_full()
         .child(
+            Button::new("mods-check")
+                .label("检查更新")
+                .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                    this.check_mod_updates();
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("mods-update-all")
+                .label(update_label)
+                .primary()
+                .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                    this.update_outdated_mods();
+                    cx.notify();
+                })),
+        )
+        .child(
             Button::new("mods-rescan")
                 .label("重新扫描")
-                .primary()
                 .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
                     this.rescan_mods();
                     cx.notify();
                 })),
-        );
-    if app.mods_busy {
-        toolbar = toolbar.child(dim("正在扫描模组目录…"));
-    }
-    toolbar = toolbar
+        )
+        .child(hr().w(px(1.)).h(px(22.)))
         .child(
             Button::new("mods-all-on")
                 .label("全部启用")
@@ -454,19 +529,18 @@ pub fn mods(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
                     this.enable_all_mods(false);
                     cx.notify();
                 })),
-        )
-        .child(hr().w(px(1.)).h(px(22.)))
-        .child(dim(format!(
-            "模组 {} 个 · 占用 {} · 已启用 {} 个",
-            app.mods.mods.len(),
-            util::format_bytes(app.mods.total_size()),
-            app.mods.enabled().len()
-        )));
+        );
+    if app.mods_busy {
+        toolbar = toolbar.child(dim("正在扫描模组目录…"));
+    }
+    if app.mod_meta_busy.is_some() {
+        toolbar = toolbar.child(dim("正在读取工坊信息…"));
+    }
 
     page = page
         .child(toolbar)
         .child(hint(
-            "创意工坊内容由 Steam 负责安装；启动器只决定启用哪些模组、加载顺序以及 -mod= 列表。",
+            "创意工坊模组的订阅、下载与更新由本地 Steam 客户端完成；启动器只决定启用哪些模组、加载顺序以及 -mod= 列表。",
         ))
         .child(hr());
 
@@ -505,8 +579,9 @@ pub fn mods(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
             .text_xs()
             .text_color(rgb(C_FAINT))
             .child(div().w(px(44.)).flex_none().child("启用"))
-            .child(div().flex_1().min_w_0().child("模组名称"))
-            .child(div().w(px(72.)).flex_none().child("来源"))
+            .child(div().flex_1().min_w_0().child("模组"))
+            .child(div().w(px(96.)).flex_none().child("工坊 ID"))
+            .child(div().w(px(60.)).flex_none().child("状态"))
             .child(div().w(px(84.)).flex_none().child("大小"))
             .child(div().w(px(132.)).flex_none().child("顺序"))
             .child(div().w(px(188.)).flex_none().child("操作")),
@@ -519,7 +594,21 @@ pub fn mods(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
         let module = app.mods.mods[index].clone();
         let key = module.key();
         let enabled = module.enabled;
-        let source = text::mod_source(module.source);
+        let outdated_row = mod_outdated(&module, app.mod_meta.get(module.id));
+        let (badge, badge_color) = if module.id == 0 {
+            ("本地模组", C_MUTED)
+        } else if outdated_row {
+            ("需更新", C_WARN)
+        } else if enabled {
+            ("已安装", C_OK)
+        } else {
+            ("已停用", C_WARN)
+        };
+        let workshop_id = if module.id > 0 {
+            module.id.to_string()
+        } else {
+            "—".to_string()
+        };
 
         let toggle_key = key.clone();
         let toggle = Checkbox::new(("mod-on", index))
@@ -596,15 +685,23 @@ pub fn mods(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
                         .min_w_0()
                         .truncate()
                         .text_sm()
-                        .child(util::truncate_chars(&module.name, 46)),
+                        .child(util::truncate_chars(&module.name, 42)),
                 )
                 .child(
                     div()
-                        .w(px(72.))
+                        .w(px(96.))
                         .flex_none()
                         .text_xs()
-                        .text_color(rgb(C_MUTED))
-                        .child(source),
+                        .text_color(rgb(C_FAINT))
+                        .child(workshop_id),
+                )
+                .child(
+                    div()
+                        .w(px(60.))
+                        .flex_none()
+                        .text_xs()
+                        .text_color(rgb(badge_color))
+                        .child(badge),
                 )
                 .child(
                     div()
@@ -945,7 +1042,8 @@ pub fn news(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
         } else {
             "还没有新闻，点击「刷新」加载。"
         };
-        return page.child(div().child(text)).into_any_element();
+        // 新闻为空时仍要渲染下面的「日志与帮助」卡片。
+        page = page.child(div().child(text));
     }
 
     for (index, item) in app.news.clone().into_iter().enumerate() {
@@ -996,24 +1094,119 @@ pub fn news(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
         page = page.child(entry).child(hr());
     }
 
-    // ------------------------------------------------------------ 帮助
+    // -------------------------------------------------------- 日志与帮助
+    page = page.child(hr().mt_4()).child(section("日志与帮助"));
+
+    let log_dir = std::env::var_os("LOCALAPPDATA")
+        .map(|value| std::path::PathBuf::from(value).join("DayZ"))
+        .or_else(|| app.install.as_ref().map(|install| install.root.join("profiles")));
+    let log_dir_text = match &log_dir {
+        Some(dir) => format!("日志目录：{}", dir.display()),
+        None => "未找到日志目录，请先在「设置」里指定 DayZ 目录。".to_string(),
+    };
+    let log_dir_click = log_dir.clone();
     page = page
-        .child(hr().mt_4())
         .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(C_MUTED))
-                .child("帮助与日志"),
+            row()
+                .gap_2()
+                .w_full()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_sm().child("打开日志目录"))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(C_FAINT))
+                                .child("启动、模组与服务器刷新的运行记录"),
+                        ),
+                )
+                .child(
+                    Button::new("more-open-logs")
+                        .label("打开")
+                        .compact()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                            match log_dir_click.clone() {
+                                Some(dir) => {
+                                    if let Err(err) =
+                                        launch::open_external(&dir.display().to_string())
+                                    {
+                                        this.toast_error(format!("无法打开日志目录：{err}"));
+                                    }
+                                }
+                                None => this.toast_error(
+                                    "没有找到日志目录，请先在「设置」里指定 DayZ 目录",
+                                ),
+                            }
+                            cx.notify();
+                        })),
+                ),
         )
-        .child(hint(
-            "遇到连接失败时，先在「设置 → Steam 客户端」里点击「检测 Steam 连接」；模组由本机 Steam 客户端订阅与下载。",
-        ))
-        .child(hint(format!(
-            "配置文件：{}",
-            app.store.path.display()
-        )))
-        .child(hint("日志目录：DayZ 安装目录下的 profiles 与 %LOCALAPPDATA%\\DayZ")); 
+        .child(hint(log_dir_text));
+
+    let diagnostics = format!(
+        "上次拉取：DayZ SA Launcher 社区 API · {} 条{}",
+        app.servers.len(),
+        if app.browser_busy {
+            " · 正在刷新…"
+        } else {
+            ""
+        }
+    );
+    page = page.child(
+        row()
+            .gap_2()
+            .w_full()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_sm().child("服务器列表诊断"))
+                    .child(div().text_xs().text_color(rgb(C_FAINT)).child(diagnostics)),
+            )
+            .child(
+                Button::new("more-retry-servers")
+                    .label("重试")
+                    .compact()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                        this.refresh_servers();
+                        this.toast_ok("正在重新拉取服务器列表…");
+                        cx.notify();
+                    })),
+            ),
+    );
+
+    page = page
+        .child(
+            row()
+                .gap_2()
+                .w_full()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_sm().child("关于 DayZ 启动器"))
+                        .child(div().text_xs().text_color(rgb(C_FAINT)).child(format!(
+                            "dayz-launcher {} · Rust · 功能对齐官方启动器",
+                            env!("CARGO_PKG_VERSION")
+                        ))),
+                )
+                .child(
+                    Button::new("more-check-update")
+                        .label("检查更新")
+                        .compact()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                            this.toast_ok(format!(
+                                "当前已是最新版本 {}",
+                                env!("CARGO_PKG_VERSION")
+                            ));
+                            cx.notify();
+                        })),
+                ),
+        )
+        .child(hint("遇到连接失败时，先在「设置 → Steam 客户端」里点击「检测 Steam 连接」；模组由本机 Steam 客户端订阅与下载。"))
+        .child(hint(format!("配置文件：{}", app.store.path.display())));
 
     page.into_any_element()
 }
