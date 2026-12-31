@@ -30,7 +30,7 @@ Windows 64 位版由 GitHub Actions 自动构建，发布在 [Releases](https://
 
 | 官方启动器功能 | 本项目 | 说明 |
 | --- | --- | --- |
-| 自动定位 Steam 与 DayZ 安装 | ✅ | Windows 注册表 `HKCU\\Software\\Valve\\Steam`、`libraryfolders.vdf` 全库扫描、`appmanifest_221100.acf` 解析（buildid、体积、更新时间） |
+| 自动定位 Steam 与 DayZ 安装 | ✅ | Windows 注册表 `HKCU\Software\Valve\Steam`、`libraryfolders.vdf` 全库扫描、`appmanifest_221100.acf` 解析（buildid、体积、更新时间） |
 | 正式版 / 实验版切换 | ✅ | `221100`（DayZ）/ `1024020`（DayZ Experimental） |
 | 服务器浏览器 | ✅ | 唯一数据源 **DayZ SA Launcher 社区 API**（`https://dayzsalauncher.com/api/v1/launcher/servers/dayz`，免密钥，一次返回全量服务器 + 名称/地图/人数/模组列表） |
 | 服务器过滤 | ✅ | 名称/地图、人数下限、仅非空、仅非密码、仅官方 hive、仅第一人称、仅 BattlEye、去重、只看收藏/历史 |
@@ -89,7 +89,7 @@ UI 与窗口壳分离是刻意设计：`dayz-ui` 只依赖 gpui-kit 的 `App`/`W
 rustup default stable
 
 cargo build --release -p dayz-launcher
-# 产物：target\\release\\dayz-launcher.exe（单文件，无运行库依赖）
+# 产物：target\release\dayz-launcher.exe（单文件，无运行库依赖）
 ```
 
 ### Linux / macOS（开发与测试）
@@ -134,8 +134,8 @@ dayz config                                   # 当前配置（JSON）
 **Steam 方式（默认，仅用于「开始游戏」）**——由 Steam 负责 DRM、BattlEye 与工坊内容挂载：
 
 ```
-"C:\\Program Files (x86)\\Steam\\steam.exe" -applaunch 221100 \
-    -mod="…\\workshop\\content\\221100\\1559212036;…\\workshop\\content\\221100\\1564026768" \
+"C:\Program Files (x86)\Steam\steam.exe" -applaunch 221100 \
+    -mod="…\workshop\content\221100\1559212036;…\workshop\content\221100\1564026768" \
     -name=Survivor -nosplash -noPause
 ```
 
@@ -144,8 +144,8 @@ dayz config                                   # 当前配置（JSON）
 **加入服务器（始终直连）**——无论参数页选的是哪种方式，所有「加入服务器」入口都会直接启动游戏程序，不经过 Steam 或官方启动器；安装目录存在 `DayZ_BE.exe` 时优先用它（BattlEye shim），否则用 `DayZ_x64.exe`：
 
 ```
-"C:\\…\\steamapps\\common\\DayZ\\DayZ_BE.exe" \
-    -mod=…\\workshop\\content\\221100\\1559212036;… \
+"C:\…\steamapps\common\DayZ\DayZ_BE.exe" \
+    -mod=…\workshop\content\221100\1559212036;… \
     -name=Survivor -connect=203.0.113.7 -port=2302 -password=hunter2 -nosplash -noPause
 ```
 
@@ -157,7 +157,7 @@ dayz config                                   # 当前配置（JSON）
 
 | 平台 | 路径 |
 | --- | --- |
-| Windows | `%APPDATA%\\DayZLauncher\\config.json` |
+| Windows | `%APPDATA%\DayZLauncher\config.json` |
 | macOS | `~/Library/Application Support/DayZLauncher/config.json` |
 | Linux | `$XDG_CONFIG_HOME/dayz-launcher/config.json` |
 | 任意 | `DAYZ_LAUNCHER_HOME=<dir>` 覆盖 |
@@ -167,7 +167,7 @@ dayz config                                   # 当前配置（JSON）
   "version": 1,
   "player_name": "Survivor",
   "steam_root": null,
-  "dayz_root": "C:\\\\Program Files (x86)\\\\Steam\\\\steamapps\\\\common\\\\DayZ",
+  "dayz_root": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\DayZ",
   "app_id": 221100,
   "launch_method": "Steam",
   "flags": { "nosplash": true, "windowed": false, "max_mem": 8192, "extra": "" },
