@@ -6,7 +6,7 @@
 
 **界面全中文**：标签页、按钮、表头、状态栏、提示与错误信息均为中文；中文由 gpui-kit 系统主题字体渲染（使用时自动回退到系统 CJK 字体）。
 
-**界面布局（PCL2 原生结构）**：顶部 44px 蓝色导航栏（DayZ 启动器 + 启动 / 服务器 / 模组 / 设置 / 更多 5 个页签 +「保存设置」）→ 左侧 304px 玩家栏（「玩家 / 配置」分段、账号卡片与昵称就地编辑、「启动游戏」大按钮、启动配置与模组入口、游戏路径 / 磁盘占用 / 模组状态 / 上次服务器信息行）→ 右侧画布（启动页为「快捷主页 / 纯净背景」双模式：快速加入服务器、最近进入的服务器、收藏的服务器）→ 底部 30px 状态栏（模组校验、保存状态、就绪指示、版本号）。浅色配色（`#EAF2FD` 画布 / `#FFFFFF` 面板 / `#2C7BE5` 主色）。
+**界面布局（PCL2 原生结构）**：顶部 44px 蓝色导航栏（DayZ 启动器 + 启动 / 服务器 / 模组 / 设置 / 更多 5 个页签 +「保存设置」）→ 左侧 304px 玩家栏（「玩家 / 配置」分段、账号卡片与昵称就地编辑、「启动游戏」大按钮、启动配置与模组入口、游戏路径 / 磁盘占用 / 模组状态 / 上次服务器信息行）→ 右侧画布（启动页为「快捷主页 / 纯净背景」双模式：快速加入服务器、最近进入的服务器、收藏的服务器；模组页为设计稿 v2 的统计条 + 工坊 ID / 状态表 + 「检查更新 / 全部更新」；更多页追加「日志与帮助」：打开日志目录、服务器列表诊断与重试、关于与检查更新）→ 底部 30px 状态栏（模组校验、保存状态、就绪指示、版本号）。浅色配色（`#EAF2FD` 画布 / `#FFFFFF` 面板 / `#2C7BE5` 主色）。
 
 ## 下载（Windows）
 
@@ -30,7 +30,7 @@ Windows 64 位版由 GitHub Actions 自动构建，发布在 [Releases](https://
 
 | 官方启动器功能 | 本项目 | 说明 |
 | --- | --- | --- |
-| 自动定位 Steam 与 DayZ 安装 | ✅ | Windows 注册表 `HKCU\Software\Valve\Steam`、`libraryfolders.vdf` 全库扫描、`appmanifest_221100.acf` 解析（buildid、体积、更新时间） |
+| 自动定位 Steam 与 DayZ 安装 | ✅ | Windows 注册表 `HKCU\\Software\\Valve\\Steam`、`libraryfolders.vdf` 全库扫描、`appmanifest_221100.acf` 解析（buildid、体积、更新时间） |
 | 正式版 / 实验版切换 | ✅ | `221100`（DayZ）/ `1024020`（DayZ Experimental） |
 | 服务器浏览器 | ✅ | 唯一数据源 **DayZ SA Launcher 社区 API**（`https://dayzsalauncher.com/api/v1/launcher/servers/dayz`，免密钥，一次返回全量服务器 + 名称/地图/人数/模组列表） |
 | 服务器过滤 | ✅ | 名称/地图、人数下限、仅非空、仅非密码、仅官方 hive、仅第一人称、仅 BattlEye、去重、只看收藏/历史 |
@@ -40,7 +40,7 @@ Windows 64 位版由 GitHub Actions 自动构建，发布在 [Releases](https://
 | 模组识别 | ✅ | 优先用社区 API 的 `mods[].steamWorkshopId`（无需 A2S）；社区 API 未收录该地址时回退 `A2S_RULES` 的 DayZ 二进制 blob 解码。结果只与本地 Steam 创意工坊目录 `workshop/content/221100/<id>` 比对（模组列表仅显示创意工坊来源的模组，`!Workshop` 副本与 `@mod` 目录不进入列表） |
 | 模组加载顺序 | ✅ | 上移/下移、全启用/全禁用，顺序写入 `-mod=` 参数 |
 | 模组缺失提示 | ✅ | 详情页逐条标记「已装」/「停用」/「缺失」，并给出工坊链接 |
-| 加入前模组确认弹窗 | ✅ | 任何「加入服务器」入口（地址栏连接、最近进入/收藏链接、服务器详情「加入服务器」按钮）都会先弹出确认窗：展示所需模组、本地状态（已安装/已停用/缺失/需更新）、大小、工坊 ID 与工坊链接；可「下载缺失模组」「更新模组」（通过 Steamworks SDK 交给本机 Steam 客户端订阅并下载）「重新扫描模组」「刷新工坊信息」；自带版本检测：把本地副本的时间戳（`appworkshop_221100.acf` 的 `timeupdated`，缺失时退回目录 mtime）与创意工坊 `time_updated` 比对，新版本标「需更新」并在摘要行显示「可更新 N」，模组未齐时禁用「加入服务器」并提示还缺什么；服务器未公布模组列表时提示无法核对；需要密码的服务器在弹窗内输入密码 |
+| 加入前模组确认弹窗 | ✅ | 任何「加入服务器」入口（地址栏连接、最近进入/收藏链接、服务器详情「加入服务器」按钮）都会先弹出确认窗：展示所需模组、本地状态（已安装/已停用/缺失/需更新）、大小、工坊 ID 与工坊链接；主按钮在模组未齐时是「更新模组（N）」（通过 Steamworks SDK 交给本机 Steam 客户端订阅并下载缺失与过期模组，完成后自动变成「进入游戏」），并保留「重新扫描模组」「刷新工坊信息」；自带版本检测：把本地副本的时间戳（`appworkshop_221100.acf` 的 `timeupdated`，缺失时退回目录 mtime）与创意工坊 `time_updated` 比对，新版本标「需更新」并在摘要行显示「可更新 N」，模组未齐时禁用「加入服务器」并提示还缺什么；服务器未公布模组列表时提示无法核对；需要密码的服务器在弹窗内输入密码 |
 | 一键启动并进入服务器 | ✅ | 「开始游戏」按所选方式启动；所有「加入服务器」入口固定直接运行 `DayZ_BE.exe` / `DayZ_x64.exe` 并附加 `-connect=`/`-port=`/`-mod=`，不经过会打开官方启动器并丢掉连接参数的 `steam.exe -applaunch 221100` |
 | 启动参数 | ✅ | `-nosplash -noPause -window -dologs -adminlog -netlog -freezecheck -newErrorsAreWarnings -scriptDebug -filePatching -nologs -profiles= -bepath= -cpuCount= -maxMem= -maxVRAM= -battleye`，外加自由文本 |
 | 新闻 | ✅ | ISteamNews v2（`community.steam-api.com`，appid 221100） |
@@ -89,7 +89,7 @@ UI 与窗口壳分离是刻意设计：`dayz-ui` 只依赖 gpui-kit 的 `App`/`W
 rustup default stable
 
 cargo build --release -p dayz-launcher
-# 产物：target\release\dayz-launcher.exe（单文件，无运行库依赖）
+# 产物：target\\release\\dayz-launcher.exe（单文件，无运行库依赖）
 ```
 
 ### Linux / macOS（开发与测试）
@@ -134,8 +134,8 @@ dayz config                                   # 当前配置（JSON）
 **Steam 方式（默认，仅用于「开始游戏」）**——由 Steam 负责 DRM、BattlEye 与工坊内容挂载：
 
 ```
-"C:\Program Files (x86)\Steam\steam.exe" -applaunch 221100 \
-    -mod="…\workshop\content\221100\1559212036;…\workshop\content\221100\1564026768" \
+"C:\\Program Files (x86)\\Steam\\steam.exe" -applaunch 221100 \
+    -mod="…\\workshop\\content\\221100\\1559212036;…\\workshop\\content\\221100\\1564026768" \
     -name=Survivor -nosplash -noPause
 ```
 
@@ -144,8 +144,8 @@ dayz config                                   # 当前配置（JSON）
 **加入服务器（始终直连）**——无论参数页选的是哪种方式，所有「加入服务器」入口都会直接启动游戏程序，不经过 Steam 或官方启动器；安装目录存在 `DayZ_BE.exe` 时优先用它（BattlEye shim），否则用 `DayZ_x64.exe`：
 
 ```
-"C:\…\steamapps\common\DayZ\DayZ_BE.exe" \
-    -mod=…\workshop\content\221100\1559212036;… \
+"C:\\…\\steamapps\\common\\DayZ\\DayZ_BE.exe" \
+    -mod=…\\workshop\\content\\221100\\1559212036;… \
     -name=Survivor -connect=203.0.113.7 -port=2302 -password=hunter2 -nosplash -noPause
 ```
 
@@ -157,7 +157,7 @@ dayz config                                   # 当前配置（JSON）
 
 | 平台 | 路径 |
 | --- | --- |
-| Windows | `%APPDATA%\DayZLauncher\config.json` |
+| Windows | `%APPDATA%\\DayZLauncher\\config.json` |
 | macOS | `~/Library/Application Support/DayZLauncher/config.json` |
 | Linux | `$XDG_CONFIG_HOME/dayz-launcher/config.json` |
 | 任意 | `DAYZ_LAUNCHER_HOME=<dir>` 覆盖 |
@@ -167,7 +167,7 @@ dayz config                                   # 当前配置（JSON）
   "version": 1,
   "player_name": "Survivor",
   "steam_root": null,
-  "dayz_root": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\DayZ",
+  "dayz_root": "C:\\\\Program Files (x86)\\\\Steam\\\\steamapps\\\\common\\\\DayZ",
   "app_id": 221100,
   "launch_method": "Steam",
   "flags": { "nosplash": true, "windowed": false, "max_mem": 8192, "extra": "" },
