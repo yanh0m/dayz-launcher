@@ -37,9 +37,15 @@ jobs:
           set +e
           cargo clippy -p dayz-core -p dayz-ui -p dayz-cli -- -D warnings > /tmp/clippy.txt 2>&1
           code=$?
-          echo "" >> /tmp/clippy.txt
-          echo "clippy exit code: $code" >> /tmp/clippy.txt
-          head -c 55000 /tmp/clippy.txt > /tmp/clippy_report.txt
-          gh pr comment 3 --repo yanh0m/dayz-launcher --body-file /tmp/clippy_report.txt || true
+          sed -r 's/\x1b\[[0-9;]*m//g' /tmp/clippy.txt > /tmp/clippy_plain.txt
+          {
+            echo "clippy exit code: $code"
+            echo "----- diagnostics -----"
+            grep -nE "^(error|warning)" /tmp/clippy_plain.txt | head -n 80
+            echo "----- tail -----"
+            tail -c 40000 /tmp/clippy_plain.txt
+          } > /tmp/clippy_report.txt
+          head -c 55000 /tmp/clippy_report.txt > /tmp/clippy_trim.txt
+          gh pr comment 3 --repo yanh0m/dayz-launcher --body-file /tmp/clippy_trim.txt || true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
