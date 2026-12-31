@@ -1125,7 +1125,7 @@ impl DayzApp {
         } else {
             "模组已就绪，可以直接进入游戏".to_string()
         };
-        let mut footer = row()
+        let footer = row()
             .gap_2()
             .flex_none()
             .child(div().flex_1().child(dim(hint_text)))
