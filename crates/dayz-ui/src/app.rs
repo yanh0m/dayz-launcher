@@ -150,7 +150,7 @@ pub struct DayzApp {
     /// Workshop metadata cache, shared across servers (no API key needed).
     pub mod_meta: WorkshopCache,
     /// `(addr, mod ids)` currently being fetched from Steam.
-    pub mod_meta_busy: Option<(ServerAddr, Vec<u64>)>,
+    pub mod_meta_busy: Option<Vec<u64>>,
     pub mod_meta_error: Option<String>,
     /// Workshop download in flight (driven by the local Steam client).
     pub mod_download_busy: Option<ModDownload>,
@@ -856,9 +856,70 @@ impl DayzApp {
         if missing.is_empty() {
             return;
         }
-        self.mod_meta_busy = Some((addr, missing.clone()));
+        self.mod_meta_busy = Some(missing.clone());
         self.mod_meta_error = None;
         tasks::load_mod_meta(self.worker.sender(), missing);
+    }
+
+    /// 本地已安装、已启用且版本落后于创意工坊的模组（来自 `appworkshop_221100.acf`
+    /// 的 `timeupdated` 对比工坊 `time_updated`，与加入前弹窗的判定保持一致）。
+    pub fn outdated_mod_ids(&self) -> Vec<u64> {
+        self.mods
+            .mods
+            .iter()
+            .filter(|m| m.id > 0 && m.enabled)
+            .filter(|m| {
+                self.mod_meta
+                    .get(m.id)
+                    .map(|meta| {
+                        meta.is_available()
+                            && meta.time_updated > 0
+                            && m.updated > 0
+                            && meta.time_updated > m.updated
+                    })
+                    .unwrap_or(false)
+            })
+            .map(|m| m.id)
+            .collect()
+    }
+
+    /// 模组页「检查更新」：向创意工坊补齐已安装模组的元数据，然后再扫描一次本地目录。
+    pub fn check_mod_updates(&mut self) {
+        let ids: Vec<u64> = self
+            .mods
+            .mods
+            .iter()
+            .filter(|m| m.id > 0)
+            .map(|m| m.id)
+            .collect();
+        if ids.is_empty() {
+            self.toast_ok("没有已安装的创意工坊模组");
+            return;
+        }
+        if self.mod_meta_busy.is_some() {
+            self.toast_ok("正在检查更新，请稍候");
+            return;
+        }
+        let missing = self.mod_meta.missing(&ids);
+        if missing.is_empty() {
+            self.rescan_mods();
+            self.toast_ok(format!("创意工坊模组 {} 个，已是最新", ids.len()));
+            return;
+        }
+        self.mod_meta_busy = Some(missing.clone());
+        self.mod_meta_error = None;
+        tasks::load_mod_meta(self.worker.sender(), missing);
+        self.toast_ok("正在向创意工坊检查模组更新…");
+    }
+
+    /// 模组页「全部更新」：把落后于创意工坊的模组交给本机 Steam 客户端重新下载。
+    pub fn update_outdated_mods(&mut self) {
+        let ids = self.outdated_mod_ids();
+        if ids.is_empty() {
+            self.toast_ok("没有需要更新的模组");
+            return;
+        }
+        self.download_server_mods(ids);
     }
 
     /// Subscribe and download Workshop items through the local Steam client
