@@ -19,8 +19,8 @@ use gpui_kit::*;
 use crate::app::{DayzApp, Tab};
 use crate::text;
 use crate::view::{
-    card, col, dim, hint, row, section, stepper, C_BORDER, C_FAINT, C_MUTED, C_OK, C_PANEL,
-    C_PANEL2, C_TEXT, C_WARN,
+    card, col, dim, hint, row, section, stepper, C_ACCENT, C_ACCENT_SOFT, C_BORDER, C_BORDER2,
+    C_FAINT, C_MUTED, C_OK, C_PANEL, C_PANEL2, C_TEXT, C_WARN,
 };
 
 // ------------------------------------------------------------------ helpers
@@ -28,16 +28,6 @@ use crate::view::{
 /// A one-pixel rule spanning the column.
 fn hr() -> Div {
     div().h(px(1.)).w_full().bg(rgb(C_BORDER))
-}
-
-/// Two-column "label — value" line used in the Play tab summary cards.
-fn kv(label: &'static str, value: impl Into<SharedString>) -> Div {
-    row()
-        .justify_between()
-        .gap_3()
-        .w_full()
-        .child(dim(label))
-        .child(div().text_sm().child(value.into()))
 }
 
 /// Fixed-width muted field label on the left of a settings row.
@@ -127,240 +117,304 @@ macro_rules! cfg_check {
 }
 
 // ------------------------------------------------------------------ Play tab
+//
+// PCL2 原生结构里的「快捷主页」：画布只放快捷入口，启动按钮与账号信息在左栏。
 
 pub fn play(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
-    let Some(install) = app.install.clone() else {
-        return col()
-            .id("play-page")
-            .size_full()
-            .overflow_y_scroll()
-            .p_4()
-            .gap_2()
+    let mut page = col()
+        .id("play-page")
+        .size_full()
+        .overflow_y_scroll()
+        .p_4()
+        .gap_3();
+
+    // ---- 标题行 + 主页模式切换
+    let mut switch = row().gap_1().bg(rgb(C_PANEL)).rounded_md().p_1()
+        .border_1()
+        .border_color(rgb(C_BORDER));
+    for (index, (pure, label)) in [(false, "快捷主页"), (true, "纯净背景")].iter().enumerate() {
+        let pure = *pure;
+        let active = app.home_pure == pure;
+        let mut chip = div()
+            .id(("home-mode", index))
+            .h(px(24.))
+            .px_2()
+            .flex()
+            .items_center()
+            .rounded_sm()
+            .text_xs()
+            .child(*label)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                this.home_pure = pure;
+                cx.notify();
+            }));
+        if active {
+            chip = chip
+                .bg(rgb(C_ACCENT_SOFT))
+                .text_color(rgb(C_ACCENT))
+                .font_weight(FontWeight::SEMIBOLD);
+        } else {
+            chip = chip.text_color(rgb(C_MUTED));
+        }
+        switch = switch.child(chip);
+    }
+    page = page.child(
+        row()
+            .justify_between()
+            .w_full()
             .child(
                 div()
-                    .text_xl()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(C_WARN))
-                    .child("未检测到 DayZ"),
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(C_MUTED))
+                    .child("DayZ 快捷主页"),
             )
-            .child(div().child("请先在 Steam 中安装 DayZ，或在「设置」里指定游戏安装目录。"))
+            .child(switch),
+    );
+
+    if app.home_pure {
+        return page
+            .child(
+                col()
+                    .w_full()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .py_8()
+                    .child(
+                        div()
+                            .w(px(46.))
+                            .h(px(46.))
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(rgb(C_BORDER2))
+                            .bg(rgb(C_PANEL))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(C_ACCENT))
+                            .child("DZ"),
+                    )
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("纯净主页模式"),
+                    )
+                    .child(hint("左侧仍可启动游戏与重连上次服务器")),
+            )
+            .into_any_element();
+    }
+
+    if app.install.is_none() {
+        page = page.child(
+            card()
+                .w(px(560.))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(C_WARN))
+                        .child("未检测到 DayZ"),
+                )
+                .child(div().child("请先在 Steam 中安装 DayZ，或在「设置」里指定游戏安装目录。"))
+                .child(
+                    row()
+                        .gap_2()
+                        .child(
+                            Button::new("play-detect")
+                                .label("重新检测")
+                                .primary()
+                                .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                    this.detect();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("play-settings").label("打开设置").on_click(
+                                cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                    this.tab = Tab::Settings;
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
+                ),
+        );
+    }
+
+    // ---- 快速加入服务器
+    let connect_addr = app.inputs.connect_addr.clone();
+    let connect_password = app.inputs.connect_password.clone();
+    page = page.child(
+        card()
+            .w(px(600.))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("快速加入服务器"),
+            )
             .child(
                 row()
                     .gap_2()
-                    .mt_2()
+                    .flex_wrap()
+                    .child(div().w(px(220.)).child(Input::new(&connect_addr)))
+                    .child(div().w(px(150.)).child(Input::new(&connect_password)))
                     .child(
-                        Button::new("play-detect")
-                            .label("重新检测")
+                        Button::new("play-connect")
+                            .label("连接")
                             .primary()
                             .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-                                this.detect();
+                                this.connect_typed();
                                 cx.notify();
                             })),
-                    )
-                    .child(
-                        Button::new("play-settings").label("打开设置").on_click(
-                            cx.listener(|this, _: &ClickEvent, _w, cx| {
-                                this.tab = Tab::Settings;
-                                cx.notify();
-                            }),
-                        ),
                     ),
             )
-            .into_any_element();
-    };
+            .child(hint(
+                "支持 ip:port、域名:port 与 steam://connect/ip:port 三种写法",
+            )),
+    );
 
-    let connect_addr = app.inputs.connect_addr.clone();
-    let connect_password = app.inputs.connect_password.clone();
-
-    // ------------------------------------------------------------ left column
-    let mut left = col()
-        .flex_1()
-        .min_w_0()
-        .gap_2()
-        .child(div().text_2xl().font_weight(FontWeight::BOLD).child("DayZ"))
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(C_FAINT))
-                .child(install.root.display().to_string()),
-        )
-        .child(
-            div().mt_2().child(
-                Button::new("play-start")
-                    .label("开始游戏")
-                    .primary()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-                        this.launch(None, String::new());
-                        cx.notify();
-                    })),
-            ),
-        )
-        .child(dim(format!(
-            "{} · 已启用 {} 个模组",
-            text::method_short(app.store.config.launch_method),
-            app.mods.enabled().len()
-        )))
-        .child(hr().mt_2())
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("加入服务器"),
-        )
-        .child(
-            row()
-                .gap_2()
-                .flex_wrap()
-                .child(div().w(px(220.)).child(Input::new(&connect_addr)))
-                .child(div().w(px(130.)).child(Input::new(&connect_password)))
-                .child(
-                    Button::new("play-connect")
-                        .label("连接")
-                        .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-                            this.connect_typed();
-                            cx.notify();
-                        })),
-                ),
-        )
-        .child(hint(
-            "支持 ip:port、域名:port 与 steam://connect/ip:port 三种写法",
-        ))
-        .child(hr().mt_2())
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("最近进入的服务器"),
-        );
-
+    // ---- 最近进入的服务器
     let history = app.store.config.history.clone();
+    let mut recent = card().w(px(600.)).child(
+        row()
+            .justify_between()
+            .w_full()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("最近进入的服务器"),
+            )
+            .child(dim(format!("{} 条记录", history.len()))),
+    );
     if history.is_empty() {
-        left = left.child(hint("暂无记录，进入一次服务器后就会出现在这里。"));
+        recent = recent.child(hint("暂无记录，进入一次服务器后就会出现在这里。"));
     }
-    for (index, entry) in history.iter().take(8).enumerate() {
+    for (index, entry) in history.iter().take(5).enumerate() {
         let addr = entry.addr.clone();
+        let copy = entry.addr.to_string();
         let label = if entry.name.is_empty() {
             entry.addr.to_string()
         } else {
             format!("{}  ·  {}", entry.name, entry.addr)
         };
-        left = left.child(
+        recent = recent.child(
             row()
-                .gap_2()
-                .child(
-                    Button::new(("hist", index))
-                        .label(util::truncate_chars(&label, 60))
-                        .link()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                            this.request_join(addr.clone(), String::new());
-                            cx.notify();
-                        })),
-                )
-                .child(dim(util::format_relative(entry.last_played))),
-        );
-    }
-
-    // ----------------------------------------------------------- right column
-    let config = &app.store.config;
-    let mut summary = card()
-        .w(px(420.))
-        .flex_none()
-        .gap_2()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("启动配置"),
-        )
-        .child(kv(
-            "启动方式",
-            text::method_short(config.launch_method),
-        ))
-        .child(kv(
-            "玩家昵称",
-            if config.player_name.is_empty() {
-                "幸存者".to_string()
-            } else {
-                config.player_name.clone()
-            },
-        ))
-        .child(kv(
-            "配置目录",
-            if config.flags.profile_dir.is_empty() {
-                "默认".to_string()
-            } else {
-                config.flags.profile_dir.clone()
-            },
-        ))
-        .child(kv(
-            "模组",
-            format!("已启用 {} 个", app.mods.enabled().len()),
-        ))
-        .child(kv(
-            "上次服务器",
-            match &config.last_server {
-                Some(addr) => addr.to_string(),
-                None => "—".to_string(),
-            },
-        ))
-        .child(hr())
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("收藏的服务器"),
-        );
-
-    let favorites = app.store.config.favorites.clone();
-    if favorites.is_empty() {
-        summary = summary.child(hint("在服务器页面收藏后，就会固定显示在这里。"));
-    }
-    for (index, fav) in favorites.iter().take(8).enumerate() {
-        let addr = fav.clone();
-        let remove = fav.clone();
-        summary = summary.child(
-            row()
-                .gap_2()
                 .justify_between()
                 .w_full()
+                .gap_2()
                 .child(
-                    Button::new(("fav", index))
-                        .label(addr.to_string())
-                        .link()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                            this.request_join(addr.clone(), String::new());
-                            cx.notify();
-                        })),
+                    col()
+                        .min_w_0()
+                        .gap_1()
+                        .child(div().text_sm().truncate().child(label))
+                        .child(dim(util::format_relative(entry.last_played))),
                 )
                 .child(
-                    Button::new(("fav-del", index))
-                        .label("移除")
+                    row()
+                        .gap_1()
+                        .child(
+                            Button::new(("hist-copy", index))
+                                .label("复制")
+                                .compact()
+                                .ghost()
+                                .on_click(cx.listener(
+                                    move |_this, _: &ClickEvent, _w, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copy.clone(),
+                                        ));
+                                    },
+                                )),
+                        )
+                        .child(
+                            Button::new(("hist", index))
+                                .label("进入服务器")
+                                .compact()
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _w, cx| {
+                                        this.request_join(addr.clone(), String::new());
+                                        cx.notify();
+                                    },
+                                )),
+                        ),
+                ),
+        );
+    }
+    page = page.child(recent);
+
+    // ---- 收藏的服务器
+    let favorites = app.store.config.favorites.clone();
+    let mut favs = card().w(px(600.)).child(
+        div()
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child("收藏的服务器"),
+    );
+    if favorites.is_empty() {
+        favs = favs.child(
+            row()
+                .justify_between()
+                .w_full()
+                .child(hint("在服务器页面收藏后，就会固定显示在这里。"))
+                .child(
+                    Button::new("play-to-servers")
+                        .label("去收藏")
                         .compact()
                         .ghost()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                            this.store.config.toggle_favorite(&remove);
-                            this.store.mark_dirty();
+                        .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                            this.tab = Tab::Servers;
                             cx.notify();
                         })),
                 ),
         );
     }
-
-    col()
-        .id("play-page")
-        .size_full()
-        .overflow_y_scroll()
-        .p_4()
-        .gap_4()
-        .child(
+    for (index, fav) in favorites.iter().take(5).enumerate() {
+        let addr = fav.clone();
+        let remove = fav.clone();
+        favs = favs.child(
             row()
-                .items_start()
-                .gap_4()
+                .gap_2()
+                .justify_between()
                 .w_full()
-                .child(left)
-                .child(summary),
-        )
-        .into_any_element()
+                .child(div().text_sm().truncate().child(addr.to_string()))
+                .child(
+                    row()
+                        .gap_1()
+                        .child(
+                            Button::new(("fav", index))
+                                .label("进入服务器")
+                                .compact()
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _w, cx| {
+                                        this.request_join(addr.clone(), String::new());
+                                        cx.notify();
+                                    },
+                                )),
+                        )
+                        .child(
+                            Button::new(("fav-del", index))
+                                .label("移除")
+                                .compact()
+                                .ghost()
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _w, cx| {
+                                        this.store.config.toggle_favorite(&remove);
+                                        this.store.mark_dirty();
+                                        cx.notify();
+                                    },
+                                )),
+                        ),
+                ),
+        );
+    }
+    page = page.child(favs);
+
+    page.into_any_element()
 }
 
 // ------------------------------------------------------------------ Mods tab
@@ -582,8 +636,9 @@ pub fn mods(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
 
 // ------------------------------------------------------------ Parameters tab
 
-pub fn parameters(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
-    let mut page = col().id("params-page").size_full().overflow_y_scroll().p_4().gap_2();
+/// 启动参数与资源限制（并入「设置」页，不再单独占一个页签）。
+pub fn parameters_body(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> Div {
+    let mut page = col().gap_2().w_full();
 
     // ---------------------------------------------------------- launch method
     page = page.child(section("启动方式"));
@@ -770,7 +825,7 @@ pub fn parameters(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
                 ),
         );
 
-    page.into_any_element()
+    page
 }
 
 fn cpu_minus(app: &mut DayzApp) {
@@ -862,8 +917,9 @@ fn scale_plus(app: &mut DayzApp) {
 
 // ------------------------------------------------------------------ News tab
 
+/// 「更多」页：Steam 新闻 + 帮助与日志。
 pub fn news(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
-    let mut page = col().id("news-page").size_full().overflow_y_scroll().p_4().gap_2();
+    let mut page = col().id("more-page").size_full().overflow_y_scroll().p_4().gap_2();
 
     let mut toolbar = row()
         .gap_2()
@@ -939,6 +995,25 @@ pub fn news(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
         }
         page = page.child(entry).child(hr());
     }
+
+    // ------------------------------------------------------------ 帮助
+    page = page
+        .child(hr().mt_4())
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(C_MUTED))
+                .child("帮助与日志"),
+        )
+        .child(hint(
+            "遇到连接失败时，先在「设置 → Steam 客户端」里点击「检测 Steam 连接」；模组由本机 Steam 客户端订阅与下载。",
+        ))
+        .child(hint(format!(
+            "配置文件：{}",
+            app.store.path.display()
+        )))
+        .child(hint("日志目录：DayZ 安装目录下的 profiles 与 %LOCALAPPDATA%\\DayZ")); 
 
     page.into_any_element()
 }
@@ -1163,6 +1238,18 @@ pub fn settings(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
                 .text_color(rgb(C_MUTED))
                 .child("使用系统主题字体渲染中文"),
         ));
+
+    // ---------------------------------------------------------- 启动参数
+    page = page
+        .child(div().h(px(1.)).w_full().bg(rgb(C_BORDER)).mt_4())
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(C_MUTED))
+                .child("启动参数"),
+        )
+        .child(parameters_body(app, cx));
 
     // ------------------------------------------------------------ 保存
     let config_path = app.store.path.display().to_string();
