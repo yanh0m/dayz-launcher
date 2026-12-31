@@ -6,6 +6,8 @@
 
 **界面全中文**：标签页、按钮、表头、状态栏、提示与错误信息均为中文；中文由 gpui-kit 系统主题字体渲染（使用时自动回退到系统 CJK 字体）。
 
+**界面布局（PCL2 原生结构）**：顶部 44px 蓝色导航栏（DayZ 启动器 + 启动 / 服务器 / 模组 / 设置 / 更多 5 个页签 +「保存设置」）→ 左侧 304px 玩家栏（「玩家 / 配置」分段、账号卡片与昵称就地编辑、「启动游戏」大按钮、启动配置与模组入口、游戏路径 / 磁盘占用 / 模组状态 / 上次服务器信息行）→ 右侧画布（启动页为「快捷主页 / 纯净背景」双模式：快速加入服务器、最近进入的服务器、收藏的服务器）→ 底部 30px 状态栏（模组校验、保存状态、就绪指示、版本号）。浅色配色（`#EAF2FD` 画布 / `#FFFFFF` 面板 / `#2C7BE5` 主色）。
+
 ## 下载（Windows）
 
 Windows 64 位版由 GitHub Actions 自动构建，发布在 [Releases](https://github.com/yanh0m/dayz-launcher/releases/latest)：下载 `dayz-launcher-windows-x64.zip` 解压即用——`dayz-launcher.exe` 是图形界面，`dayz.exe` 是同功能的命令行版。手动构建见 [§3 构建](#3-构建)。
@@ -276,7 +278,7 @@ DayZ 1.30 起 `no3rd` 这个 keyword 的语义发生了反转（DZG-1327）。�
 
 ```
 cargo test -p dayz-core             # 75 passed
-cargo test -p dayz-ui --test smoke  # 3 passed（gpui-kit 无头渲染 6 个 tab + 加入前弹窗）
+cargo test -p dayz-ui --test smoke  # 4 passed（gpui-kit 无头渲染 5 个 tab、左栏状态与加入前弹窗）
 ```
 
 - **协议层**：`a2s.rs` / `rules.rs` / `query.rs` 的编解码全部有字节级单测；`directory.rs` 的 A2S 合并策略也有单测；`query.rs` 里起了一个真实的回环 UDP 假服务器，走完 `challenge → info`、`challenge → rules → 模组列表` 全流程。`dzsa.rs` 用真实响应的结构做样本，覆盖服务器与模组解析、`ip:gamePort` 去重、按查询端口反查、vanilla 服务器（空模组但已确知）、未知地址、`status != 0` 与 HTML 错误页。
@@ -284,7 +286,7 @@ cargo test -p dayz-ui --test smoke  # 3 passed（gpui-kit 无头渲染 6 个 tab
 - **启动命令**：`launch.rs` 覆盖每种 flag、模组拼接、密码与直连、Windows 引号转义。
 - **Steamworks 订阅/下载**：`steamugc.rs` 单测（`condition_covers_all_state_combinations`、`condition_labels_are_stable`、`ensure_report_helpers`、`formats_byte_sizes`、`timeout_and_paths`、`init_errors_are_explained_in_chinese`）覆盖：`ItemCondition::from_state` 对 `SUBSCRIBED`/`INSTALLED`/`NEEDS_UPDATE`/`DOWNLOADING`/`DOWNLOAD_PENDING` 组合的判定与中文标签、`EnsureReport` 计数（`total()`/`is_ok()`）、字节格式化、45 分钟超时判定、工坊内容目录推导，以及 Steam 初始化错误（客户端未运行 / 版本不匹配 / 未知）的中文说明。
 - **模组更新判定**：`modlist.rs` 单测覆盖「本地较旧 → 需更新 / 时间戳相同 → 最新 / 本地时间戳未知 → 不误报」；`mods.rs` 单测覆盖 `appworkshop_221100.acf` 解析与「清单时间戳优先于目录 mtime」。
-- **界面**：`crates/dayz-ui/tests/smoke.rs` 用 gpui-kit 的 `#[gpui_kit::test]` 在无显示器环境下真实构建窗口视图并绘制全部页面（6 个 tab、空/有列表、加入前模组弹窗），保证 UI 代码不会 panic。
+- **界面**：`crates/dayz-ui/tests/smoke.rs` 用 gpui-kit 的 `#[gpui_kit::test]` 在无显示器环境下真实构建窗口视图并绘制全部页面（5 个 tab、空/有列表、加入前模组弹窗，以及左栏「配置」分段、昵称就地编辑、启动页「纯净背景」等 PCL2 结构状态），保证 UI 代码不会 panic。
 - **服务器 app id 诊断**：`server.rs` 的单测覆盖 `reported_app_id_ok()` 对 `221100` / `1024020` / `0`（未上报）与异常值的判定，供详情页的「上报的 App ID」行使用。
 - **端到端**：`dayz-cli` 在伪造的 Steam 树上实测 `detect` / `mods` / `launch --dry-run`，输出与预期命令行一致。
 - **真机 GUI 冒烟（egui 时期）**：`cargo build -p dayz-launcher` 链接出可执行文件后，在 Xvfb + Mesa llvmpipe 下真实启动，用 XTest 依次点开 6 个标签页，进程存活无 panic，截图见上。**gpui-kit 版本在无显示器的沙箱里只做了编译与无头绘制测试（`cargo test -p dayz-ui`），未做真实 GPU 渲染截图。**状态栏显示 `DayZ 版本：16442330 模组 1 个 · 共 46 B`，与伪造的 `appmanifest` 一致；六页中文文案渲染正常，字体来自 `/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc`（设置页可见）。无 key 状态点「获取服务器列表」，状态栏右侧给出中文的可操作提示，而不是空白页。

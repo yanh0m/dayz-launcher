@@ -864,7 +864,7 @@ fn details(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
         body = body.child(
             div()
                 .text_xs()
-                .text_color(rgb(0xd2c896))
+                .text_color(rgb(C_MUTED))
                 .child(log),
         );
     }
@@ -872,7 +872,7 @@ fn details(app: &mut DayzApp, cx: &mut Context<DayzApp>) -> AnyElement {
         body = body.child(
             div()
                 .text_xs()
-                .text_color(rgb(0xe6a078))
+                .text_color(rgb(C_ERR))
                 .child(format!("工坊信息读取失败：{err}")),
         );
     }

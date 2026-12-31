@@ -34,20 +34,26 @@ pub enum Tab {
     Play,
     Servers,
     Mods,
-    Parameters,
-    News,
     Settings,
+    More,
 }
 
 impl Tab {
-    pub const ALL: [(Tab, &'static str); 6] = [
-        (Tab::Play, "开始游戏"),
+    /// 顶栏导航（PCL2 原生结构：启动 / 服务器 / 模组 / 设置 / 更多）。
+    pub const ALL: [(Tab, &'static str); 5] = [
+        (Tab::Play, "启动"),
         (Tab::Servers, "服务器"),
         (Tab::Mods, "模组"),
-        (Tab::Parameters, "启动参数"),
-        (Tab::News, "新闻"),
         (Tab::Settings, "设置"),
+        (Tab::More, "更多"),
     ];
+}
+
+/// 左栏「玩家 / 配置」分段切换。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SidebarSeg {
+    Player,
+    Config,
 }
 
 pub struct Toast {
@@ -101,6 +107,14 @@ pub struct DayzApp {
     pub install: Option<GameInstall>,
     pub mods: ModLibrary,
     pub tab: Tab,
+    /// 左栏分段：玩家卡片 / 配置卡片。
+    pub sidebar_seg: SidebarSeg,
+    /// 左栏玩家卡片是否处于昵称就地编辑状态。
+    pub nick_editing: bool,
+    /// 进入昵称编辑前的原值（「取消」时还原）。
+    pub nick_backup: String,
+    /// 启动页是否切换为「纯净背景」模式。
+    pub home_pure: bool,
     pub worker: Worker,
     pub inputs: Inputs,
 
@@ -162,9 +176,8 @@ pub struct DayzApp {
 
 impl DayzApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>, store: ConfigStore) -> Self {
-        // The launcher keeps its dark look; the component theme ships both
-        // palettes and switching is a single call.
-        Theme::change(ThemeMode::Dark, Some(window), cx);
+        // PCL2 原生结构的浅色界面：组件主题也切到 Light，与自绘配色保持一致。
+        Theme::change(ThemeMode::Light, Some(window), cx);
         Theme::global_mut(cx).font_size = px(14.0);
 
         let warning = store.warning.clone();
@@ -262,6 +275,10 @@ impl DayzApp {
             install: None,
             mods: ModLibrary::default(),
             tab: Tab::Play,
+            sidebar_seg: SidebarSeg::Player,
+            nick_editing: false,
+            nick_backup: String::new(),
+            home_pure: false,
             worker: Worker::new(),
             inputs,
             servers: Vec::new(),

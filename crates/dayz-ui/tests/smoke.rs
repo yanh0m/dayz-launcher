@@ -9,11 +9,13 @@ use dayz_core::{Config, ConfigStore};
 use dayz_ui::{DayzApp, JoinDialog, Tab};
 
 fn test_store() -> ConfigStore {
-    let mut config = Config::default();
     // Keep the smoke test off the network and away from the real config file.
-    config.news_enabled = false;
-    config.auto_fetch_mods = false;
-    config.close_on_launch = false;
+    let config = Config {
+        news_enabled: false,
+        auto_fetch_mods: false,
+        close_on_launch: false,
+        ..Default::default()
+    };
     ConfigStore {
         path: std::env::temp_dir().join("dayz-launcher-ui-smoke.json"),
         config,
@@ -23,7 +25,7 @@ fn test_store() -> ConfigStore {
 }
 
 fn build(cx: &mut gpui_kit::TestAppContext) -> (gpui_kit::Entity<DayzApp>, &mut gpui_kit::VisualTestContext) {
-    cx.update(|cx| gpui_kit::init(cx));
+    cx.update(gpui_kit::init);
     cx.add_window_view(|window, cx| DayzApp::new(window, cx, test_store()))
 }
 
@@ -92,6 +94,39 @@ fn join_dialog_renders_with_mod_states(cx: &mut gpui_kit::TestAppContext) {
 
     view.update(cx, |app, cx| {
         app.join_dialog = None;
+        cx.notify();
+    });
+    draw(cx);
+}
+
+#[gpui_kit::test]
+fn pcl2_shell_renders_sidebar_and_home_states(cx: &mut gpui_kit::TestAppContext) {
+    let (view, cx) = build(cx);
+
+    // 顶栏导航为 PCL2 原生结构：启动 / 服务器 / 模组 / 设置 / 更多。
+    assert_eq!(Tab::ALL.len(), 5);
+
+    // 左栏「配置」分段 + 启动页「纯净背景」模式。
+    view.update(cx, |app, cx| {
+        app.tab = Tab::Play;
+        app.sidebar_seg = dayz_ui::SidebarSeg::Config;
+        app.home_pure = true;
+        cx.notify();
+    });
+    draw(cx);
+
+    // 左栏玩家卡片的昵称就地编辑态（保存 / 取消按钮）。
+    view.update(cx, |app, cx| {
+        app.sidebar_seg = dayz_ui::SidebarSeg::Player;
+        app.home_pure = false;
+        app.nick_backup = app.store.config.player_name.clone();
+        app.nick_editing = true;
+        cx.notify();
+    });
+    draw(cx);
+
+    view.update(cx, |app, cx| {
+        app.nick_editing = false;
         cx.notify();
     });
     draw(cx);
