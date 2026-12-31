@@ -814,7 +814,6 @@ impl DayzApp {
         let name = self.server_name(&addr);
         let installing = self.mod_download_busy.is_some();
         let meta_busy = self.mod_meta_busy.is_some();
-        let installs_found = self.install.is_some();
         let filter = self.mod_filter.trim().to_lowercase();
         let log = self.mod_download_log.clone();
         let meta_error = self.mod_meta_error.clone();
@@ -1126,7 +1125,7 @@ impl DayzApp {
         } else {
             "模组已就绪，可以直接进入游戏".to_string()
         };
-        let mut footer = row()
+        let footer = row()
             .gap_2()
             .flex_none()
             .child(div().flex_1().child(dim(hint_text)))

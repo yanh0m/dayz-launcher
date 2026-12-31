@@ -2,6 +2,11 @@
 
 ## v0.1.0
 
+### 修复：恢复 CI 的 clippy 门禁
+
+- `crates/dayz-ui/src/view.rs` 的 `join_overlay()` 中删掉未使用的 `installs_found` 绑定（`unused_variables`）和 `footer` 上多余的 `mut`（`unused_mut`）——两者在 `-D warnings` 下都是硬错误，导致 CI 的 Clippy 步骤以 exit 101 失败；行为不变。
+- 说明：本轮没有新增功能，只修 lint；CI 的 build / tests / 界面检查此前已通过。
+
 ### 界面按设计稿 v2 补齐（模组页 / 加入弹窗 / 更多页）
 
 - **模组页做实**（`panels::mods`）：新增统计条（已安装模组 / 需要更新 / 本地占用）；工具条改为「检查更新」「全部更新（N）」「重新扫描」「全部启用 / 全部禁用」，其中「检查更新」向创意工坊补齐已安装模组的元数据（`DayzApp::check_mod_updates`），「全部更新」把落后于工坊的模组交给本机 Steam 客户端重新下载（`DayzApp::update_outdated_mods` → 既有 `download_server_mods`）；表格改为 **模组 | 工坊 ID | 状态 | 大小** 并列，状态列用三色文字（已安装 / 需更新 / 已停用 / 本地模组），去掉了旧的「来源」列（`text::mod_source` 一并删除）。
