@@ -2,6 +2,16 @@
 
 ## v0.1.0
 
+### 界面重绘：PCL2 原生结构（第二版设计稿）
+
+- **顶栏导航从 6 页签改为 PCL2 原生结构 5 页签**：启动 / 服务器 / 模组 / 设置 / 更多；原「启动参数」并入设置页（`panels::parameters_body`），原「新闻」改为「更多」页（Steam 新闻 + 帮助与日志：Steam 连接提示、配置文件路径、日志目录 `%LOCALAPPDATA%\DayZ`）。
+- **左侧 304px 玩家栏**：`SidebarSeg::{Player, Config}` 两段切换——玩家卡片（头像首字母、昵称 + 「编辑」就地编辑：输入框 + 「保存」/「取消」，空昵称给出 toast 并回滚）、「启动游戏」大按钮（副行 `DayZ · 启动方式 · N 个模组`）、「启动配置」「模组 N」入口、信息行（游戏路径、磁盘占用、模组启用数、上次服务器可点击直连）、底部「● 启动就绪」与「保存设置」；配置分段显示默认配置、玩家昵称与模组启用数。
+- **右侧画布**：启动页改为「快捷主页 / 纯净背景」双模式（`home_pure`）；快捷主页 = 快速加入服务器（地址 + 密码 + 连接）、最近进入的服务器（复制 / 进入服务器）、收藏的服务器（进入 / 移除，空态「去收藏」）；未检测到 DayZ 时给出引导卡片；纯净模式只保留居中的 DZ 标记与提示。
+- **底部状态栏**：模组校验完成数、设置保存状态与时间、服务器浏览器进度、就绪指示与版本号；toast 改为底部居中。
+- **配色**：整套切到浅色 PCL2 调色板（`C_BG #EAF2FD`、`C_PANEL #FFFFFF`、`C_ACCENT #2C7BE5` 等），`ThemeMode::Light`；服务器详情 / 加入前弹窗里的日志与错误色改为浅色下可读的 `C_MUTED` / `C_ERR`。
+- **测试**：修复 `crates/dayz-ui/tests/smoke.rs` 的两处 clippy（`field_reassign_with_default`、`redundant_closure`），并新增 `pcl2_shell_renders_sidebar_and_home_states`（5 个页签、左栏「配置」分段、纯净主页、昵称编辑态），smoke 测试 3 → 4 项。
+- **已知缺口**：顶栏未实现设计稿里的最小化/最大化/关闭三个窗口按钮（依赖窗口装饰）；模组页「操作」列仍是「打开目录 / 工坊页面」，逐行「取消订阅 / 更新 / 安装」与状态筛选、「全部更新」尚未实现（取消订阅需要给 `SteamUgc` 增加 `unsubscribe_item`）。
+
 ### 服务器列表只保留 DayZ SA Launcher 社区 API
 
 - **移除 Steam Web API 与旧 UDP 主服务器**：删除 `dayz-core/src/webapi.rs`（`IGameServersService/GetServerList/v1` 客户端、`ServerSource`、`ServerEntry`）和 `dayz-core/src/master.rs`，`directory::fetch_directory` 现在只接受一个 `&DzsaClient`，始终返回社区 API 的目录。
