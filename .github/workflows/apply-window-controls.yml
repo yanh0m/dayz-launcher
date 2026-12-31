@@ -1,0 +1,55 @@
+name: apply-window-controls
+
+on:
+  push:
+    branches: [ui/window-controls]
+    paths:
+      - window-controls.patch
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ui/window-controls
+          fetch-depth: 1
+      - name: 应用补丁并校验
+        run: |
+          set -euo pipefail
+          if [ ! -f window-controls.patch ]; then
+            echo "补丁文件不存在，跳过"
+            exit 0
+          fi
+          if ! git apply --check window-controls.patch; then
+            echo "补丁无法应用（可能已应用），跳过"
+            exit 0
+          fi
+          git apply window-controls.patch
+          cat > /tmp/expected.sha1 <<'EOF'
+          fffe5da104807f6b9262b85ad9c67638d72e7744  crates/dayz-ui/src/view.rs
+          c459ba0a018d10419dc899631afc324923a2bd82  crates/dayz-launcher/src/main.rs
+          f6a004615cb3cc06f5429af35011c8b2503c31b8  crates/dayz-ui/tests/smoke.rs
+          bdb47ff94eb4850073eaf0a014ce378b1158f3e2  CHANGELOG.md
+          8736d58ae2efd9d1bc9efc7a018d8743357f1c4b  docs/known-issues.md
+          EOF
+          if ! sha1sum -c /tmp/expected.sha1; then
+            echo "校验失败：补丁内容与预期不一致"
+            exit 1
+          fi
+          echo "校验通过"
+      - name: 提交并推送
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then
+            echo "没有待提交的改动"
+            exit 0
+          fi
+          git add -A
+          git commit -m "feat(ui): 自绘标题栏——顶栏窗口按钮并去除系统窗口装饰"
+          git push

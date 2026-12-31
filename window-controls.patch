@@ -1,0 +1,223 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index cff95a9..dc1f8ef 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,14 @@
+ 
+ ## v0.1.0
+ 
++### 自绘标题栏：窗口按钮 + 去掉系统窗口装饰
++
++- **顶栏右侧新增三个窗口按钮**（`crates/dayz-ui/src/view.rs`）：最小化「—」、最大化 / 还原「□ / ❐」（按 `window.is_maximized()` 切换图标）、关闭「✕」（悬停变红）；分别调用 `Window::minimize_window()`、`Window::zoom_window()`、`Window::remove_window()`。`top_bar()` 因此改为接收 `window: &Window`，`render()` 的调用同步改为 `self.top_bar(window, cx)`。
++- **顶栏兼作标题栏**：品牌块与页签右侧的空白条加了 `window_control_area(WindowControlArea::Drag)`，Windows 上由 gpui 的 `WM_NCHITTEST` 返回 `HTCAPTION` 完成拖动；同一区域另挂 `on_mouse_down` → `Window::start_window_move()`，供 Linux / macOS 交给合成器拖动（Windows 上该调用是空实现，不冲突）。
++- **去掉系统窗口装饰**（`crates/dayz-launcher/src/main.rs`）：`TitlebarOptions { appears_transparent: true, .. }` 隐藏 Windows / macOS 的系统标题栏，`WindowOptions { window_decorations: Some(WindowDecorations::Client), app_owns_titlebar_drag: true, .. }` 让 X11 / Wayland 也走客户端装饰并声明标题栏拖动由应用负责。
++- 文档：`docs/known-issues.md` 把「PCL2 原生结构重绘后缺少窗口按钮」一条改为「自绘标题栏未在真机验证」，记录 Linux 尚未补边缘缩放与阴影。
++- 未做真机验证：沙盒是无显示器的 Linux 容器且磁盘不足以编译 gpui 依赖树，本轮只做静态检查，交互与观感以 CI / Windows 实机为准。
++
+ ### 修复：恢复 CI 的 clippy 门禁
+ 
+ - `crates/dayz-ui/src/view.rs` 的 `join_overlay()` 中删掉未使用的 `installs_found` 绑定（`unused_variables`）和 `footer` 上多余的 `mut`（`unused_mut`）——两者在 `-D warnings` 下都是硬错误，导致 CI 的 Clippy 步骤以 exit 101 失败；行为不变。
+diff --git a/crates/dayz-launcher/src/main.rs b/crates/dayz-launcher/src/main.rs
+index 0d5c12a..f5bfa16 100644
+--- a/crates/dayz-launcher/src/main.rs
++++ b/crates/dayz-launcher/src/main.rs
+@@ -26,8 +26,15 @@ fn main() {
+                 ))),
+                 titlebar: Some(TitlebarOptions {
+                     title: Some("DayZ 启动器".into()),
++                    // 隐藏系统标题栏（Windows / macOS），改用界面顶栏自绘的
++                    // 最小化 / 最大化 / 关闭按钮与拖动区。
++                    appears_transparent: true,
+                     ..Default::default()
+                 }),
++                // X11 / Wayland 上同样去掉系统装饰（Windows / macOS 忽略该字段）。
++                window_decorations: Some(WindowDecorations::Client),
++                // 自绘标题栏由应用自己负责拖动（见 dayz-ui 的 drag_window）。
++                app_owns_titlebar_drag: true,
+                 window_min_size: Some(size(px(900.), px(600.))),
+                 ..Default::default()
+             };
+diff --git a/crates/dayz-ui/src/view.rs b/crates/dayz-ui/src/view.rs
+index 5481b9c..d66f0ce 100644
+--- a/crates/dayz-ui/src/view.rs
++++ b/crates/dayz-ui/src/view.rs
+@@ -129,6 +129,46 @@ fn info_row(label: &'static str, value: impl Into<SharedString>) -> Div {
+         )
+ }
+ 
++/// Drag the window from the custom title bar.
++///
++/// On Windows the OS handles the drag itself through `WM_NCHITTEST` (see
++/// `window_control_area(WindowControlArea::Drag)`); this callback is what
++/// Linux and macOS use, where the compositor takes over the move.
++fn drag_window(_event: &MouseDownEvent, window: &mut Window, _cx: &mut App) {
++    window.start_window_move();
++}
++
++/// One of the three window buttons drawn at the right end of the top bar.
++/// The system title bar is hidden, so these replace the native controls.
++fn window_button(
++    id: &'static str,
++    label: &'static str,
++    glyph: &'static str,
++    danger: bool,
++    action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
++) -> impl IntoElement {
++    let button = div()
++        .id(id)
++        .role(Role::Button)
++        .aria_label(label)
++        .w(px(34.))
++        .h(px(28.))
++        .flex()
++        .items_center()
++        .justify_center()
++        .rounded_md()
++        .text_sm()
++        .text_color(rgb(0xffffff))
++        .child(glyph);
++    let button = if danger {
++        // Closing is destructive: follow the Windows convention of a red hover.
++        button.hover(|style| style.bg(rgb(C_ERR)))
++    } else {
++        button.hover(|style| style.bg(rgba(0xffffff33)))
++    };
++    button.on_click(action).test_support()
++}
++
+ // --------------------------------------------------------------- the window
+ 
+ impl Render for DayzApp {
+@@ -151,7 +191,7 @@ impl Render for DayzApp {
+             .bg(rgb(C_BG))
+             .text_color(rgb(C_TEXT))
+             .text_sm()
+-            .child(self.top_bar(cx))
++            .child(self.top_bar(window, cx))
+             .child(
+                 div()
+                     .flex()
+@@ -210,8 +250,10 @@ impl DayzApp {
+         }
+     }
+ 
+-    /// Blue navigation bar: brand, five tabs and the save shortcut.
+-    fn top_bar(&mut self, cx: &mut Context<Self>) -> Div {
++    /// Blue navigation bar: brand, five tabs, the save shortcut and the
++    /// window controls. The system title bar is hidden in `main.rs`, so this
++    /// bar doubles as the custom title bar: its blank strips drag the window.
++    fn top_bar(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
+         let mut bar = row()
+             .flex_none()
+             .h(px(44.))
+@@ -225,6 +267,8 @@ impl DayzApp {
+                     .pr_3()
+                     .border_r_1()
+                     .border_color(rgba(0xffffff45))
++                    .window_control_area(WindowControlArea::Drag)
++                    .on_mouse_down(MouseButton::Left, drag_window)
+                     .child(
+                         div()
+                             .w(px(22.))
+@@ -278,7 +322,14 @@ impl DayzApp {
+             bar = bar.child(chip);
+         }
+ 
+-        let mut tail = row().gap_2().child(div().flex_1());
++        // The flexible strip between the tabs and the buttons drags the window.
++        let mut tail = row().gap_2().h_full().child(
++            div()
++                .flex_1()
++                .h_full()
++                .window_control_area(WindowControlArea::Drag)
++                .on_mouse_down(MouseButton::Left, drag_window),
++        );
+         if self.store.dirty {
+             tail = tail.child(
+                 div()
+@@ -306,6 +357,35 @@ impl DayzApp {
+                 })),
+         );
+ 
++        // Window controls, drawn here because the system title bar is hidden.
++        let (maximize_label, maximize_glyph) = if window.is_maximized() {
++            ("还原", "❐")
++        } else {
++            ("最大化", "□")
++        };
++        tail = tail
++            .child(window_button(
++                "win-min",
++                "最小化",
++                "—",
++                false,
++                cx.listener(|_, _: &ClickEvent, window, _cx| window.minimize_window()),
++            ))
++            .child(window_button(
++                "win-max",
++                maximize_label,
++                maximize_glyph,
++                false,
++                cx.listener(|_, _: &ClickEvent, window, _cx| window.zoom_window()),
++            ))
++            .child(window_button(
++                "win-close",
++                "关闭",
++                "✕",
++                true,
++                cx.listener(|_, _: &ClickEvent, window, _cx| window.remove_window()),
++            ));
++
+         bar.child(tail)
+     }
+ 
+ diff --git a/crates/dayz-ui/tests/smoke.rs b/crates/dayz-ui/tests/smoke.rs
+index ff4b060..851326b 100644
+--- a/crates/dayz-ui/tests/smoke.rs
++++ b/crates/dayz-ui/tests/smoke.rs
+@@ -131,3 +131,25 @@ fn pcl2_shell_renders_sidebar_and_home_states(cx: &mut gpui_kit::TestAppContext)
+     });
+     draw(cx);
+ }
++
++#[gpui_kit::test]
++fn window_controls_render_in_the_top_bar(cx: &mut gpui_kit::TestAppContext) {
++    use gpui_kit::test::TestWindowExt;
++
++    let (_view, cx) = build(cx);
++    draw(cx);
++
++    // 系统标题栏已隐藏，顶栏右侧必须有自绘的最小化 / 最大化 / 关闭三个按钮。
++    cx.update(|window, _cx| {
++        for (id, label) in [
++            ("win-min", "最小化"),
++            ("win-max", "最大化"),
++            ("win-close", "关闭"),
++        ] {
++            let button = window
++                .try_find(id)
++                .unwrap_or_else(|| panic!("顶栏缺少窗口按钮 {id}"));
++            assert_eq!(button.label(), Some(label), "{id} 的无障碍标签不对");
++        }
++    });
++}
+diff --git a/docs/known-issues.md b/docs/known-issues.md
+index 29b30f8..fb399b6 100644
+--- a/docs/known-issues.md
++++ b/docs/known-issues.md
+@@ -8,7 +8,7 @@
+ 2. **README 截图仍是 egui 版本**：布局与当前 gpui-kit 界面略有差异，待有显示环境后重拍。
+ 3. **中文字体依赖系统**：gpui-kit 用系统主题字体，Linux 上缺 CJK 字体时会显示方块；不再提供旧版 `DAYZ_LAUNCHER_FONT` 覆盖。
+ 4. **界面缩放（0.80–1.60）** 的观感需在真实高分屏上确认。
+-   - **PCL2 原生结构重绘后缺少窗口按钮**：设计稿顶栏右侧的最小化 / 最大化 / 关闭三个按钮未实现，仍使用系统窗口装饰。
++   - **自绘标题栏未在真机验证**：已去掉系统窗口装饰（`TitlebarOptions::appears_transparent` + `WindowDecorations::Client`），顶栏右侧改由界面自绘最小化 / 最大化（还原）/ 关闭三个按钮，顶栏空白处拖动窗口。Windows 依赖 gpui 的 `window_control_area(WindowControlArea::Drag)` 走 `WM_NCHITTEST`；该交互、最大化时的按钮图标切换、边缘缩放均需在真实 Windows 桌面上确认。Linux 的 X11/Wayland 去掉了服务器端装饰，但尚未补边缘缩放（`start_window_resize`）与阴影。
+    - **模组页仍缺的项**：已按设计稿 v2 加上统计条、工坊 ID / 状态列、「检查更新」与「全部更新（N）」；但逐行的「取消订阅 / 更新」、状态筛选 chip（全部 / 需更新 / 未安装）以及设置页的「主题（跟随系统 / 浅色 / 深色）」「打开时自动刷新」开关尚未实现——取消订阅需要先给 `SteamUgc` 增加 `unsubscribe_item`，主题需要把整套自绘浅色调色板参数化。加入前弹窗的「更新模组（N）→ 进入游戏」不受影响，可正常使用。
+    - **PCL2 版界面未在真机截图**：调色板、44px 顶栏 / 304px 左栏/画布/状态栏的最终观感需在 Windows 上实际打开确认。
+ 
+@@ -23,4 +23,4 @@
+ 10. **服务器未公布模组列表时** 无法核对模组，不猜测也不自动下载。
+ 11. **CI 与本地环境不同**：沙箱无 clippy 组件，clippy 检查在 GitHub Actions 上进行。
+ 12. **模组更新检测依赖创意工坊 API 的 `time_updated`**：接口不可达或本地时间戳未知时跳过判断，不会误报「需更新」。
+-13. **本清单随每次发布更新**，发现新问题请开 issue。
+\ No newline at end of file
++13. **本清单随每次发布更新**，发现新问题请开 issue。
