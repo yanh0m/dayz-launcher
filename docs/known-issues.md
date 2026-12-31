@@ -8,7 +8,7 @@
 2. **README 截图仍是 egui 版本**：布局与当前 gpui-kit 界面略有差异，待有显示环境后重拍。
 3. **中文字体依赖系统**：gpui-kit 用系统主题字体，Linux 上缺 CJK 字体时会显示方块；不再提供旧版 `DAYZ_LAUNCHER_FONT` 覆盖。
 4. **界面缩放（0.80–1.60）** 的观感需在真实高分屏上确认。
-   - **PCL2 原生结构重绘后缺少窗口按钮**：设计稿顶栏右侧的最小化 / 最大化 / 关闭三个按钮未实现，仍使用系统窗口装饰。
+   - **自绘标题栏未在真机验证**：已去掉系统窗口装饰（`TitlebarOptions::appears_transparent` + `WindowDecorations::Client`），顶栏右侧改由界面自绘最小化 / 最大化（还原）/ 关闭三个按钮，顶栏空白处拖动窗口。Windows 依赖 gpui 的 `window_control_area(WindowControlArea::Drag)` 走 `WM_NCHITTEST`；该交互、最大化时的按钮图标切换、边缘缩放均需在真实 Windows 桌面上确认。Linux 的 X11/Wayland 去掉了服务器端装饰，但尚未补边缘缩放（`start_window_resize`）与阴影。
    - **模组页仍缺的项**：已按设计稿 v2 加上统计条、工坊 ID / 状态列、「检查更新」与「全部更新（N）」；但逐行的「取消订阅 / 更新」、状态筛选 chip（全部 / 需更新 / 未安装）以及设置页的「主题（跟随系统 / 浅色 / 深色）」「打开时自动刷新」开关尚未实现——取消订阅需要先给 `SteamUgc` 增加 `unsubscribe_item`，主题需要把整套自绘浅色调色板参数化。加入前弹窗的「更新模组（N）→ 进入游戏」不受影响，可正常使用。
    - **PCL2 版界面未在真机截图**：调色板、44px 顶栏 / 304px 左栏/画布/状态栏的最终观感需在 Windows 上实际打开确认。
 

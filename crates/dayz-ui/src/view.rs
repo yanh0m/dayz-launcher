@@ -129,6 +129,46 @@ fn info_row(label: &'static str, value: impl Into<SharedString>) -> Div {
         )
 }
 
+/// Drag the window from the custom title bar.
+///
+/// On Windows the OS handles the drag itself through `WM_NCHITTEST` (see
+/// `window_control_area(WindowControlArea::Drag)`); this callback is what
+/// Linux and macOS use, where the compositor takes over the move.
+fn drag_window(_event: &MouseDownEvent, window: &mut Window, _cx: &mut App) {
+    window.start_window_move();
+}
+
+/// One of the three window buttons drawn at the right end of the top bar.
+/// The system title bar is hidden, so these replace the native controls.
+fn window_button(
+    id: &'static str,
+    label: &'static str,
+    glyph: &'static str,
+    danger: bool,
+    action: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let button = div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .w(px(34.))
+        .h(px(28.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .text_sm()
+        .text_color(rgb(0xffffff))
+        .child(glyph);
+    let button = if danger {
+        // Closing is destructive: follow the Windows convention of a red hover.
+        button.hover(|style| style.bg(rgb(C_ERR)))
+    } else {
+        button.hover(|style| style.bg(rgba(0xffffff33)))
+    };
+    button.on_click(action).test_support()
+}
+
 // --------------------------------------------------------------- the window
 
 impl Render for DayzApp {
@@ -151,7 +191,7 @@ impl Render for DayzApp {
             .bg(rgb(C_BG))
             .text_color(rgb(C_TEXT))
             .text_sm()
-            .child(self.top_bar(cx))
+            .child(self.top_bar(window, cx))
             .child(
                 div()
                     .flex()
@@ -210,8 +250,10 @@ impl DayzApp {
         }
     }
 
-    /// Blue navigation bar: brand, five tabs and the save shortcut.
-    fn top_bar(&mut self, cx: &mut Context<Self>) -> Div {
+    /// Blue navigation bar: brand, five tabs, the save shortcut and the
+    /// window controls. The system title bar is hidden in `main.rs`, so this
+    /// bar doubles as the custom title bar: its blank strips drag the window.
+    fn top_bar(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         let mut bar = row()
             .flex_none()
             .h(px(44.))
@@ -225,6 +267,8 @@ impl DayzApp {
                     .pr_3()
                     .border_r_1()
                     .border_color(rgba(0xffffff45))
+                    .window_control_area(WindowControlArea::Drag)
+                    .on_mouse_down(MouseButton::Left, drag_window)
                     .child(
                         div()
                             .w(px(22.))
@@ -278,7 +322,14 @@ impl DayzApp {
             bar = bar.child(chip);
         }
 
-        let mut tail = row().gap_2().child(div().flex_1());
+        // The flexible strip between the tabs and the buttons drags the window.
+        let mut tail = row().gap_2().h_full().child(
+            div()
+                .flex_1()
+                .h_full()
+                .window_control_area(WindowControlArea::Drag)
+                .on_mouse_down(MouseButton::Left, drag_window),
+        );
         if self.store.dirty {
             tail = tail.child(
                 div()
@@ -305,6 +356,35 @@ impl DayzApp {
                     cx.notify();
                 })),
         );
+
+        // Window controls, drawn here because the system title bar is hidden.
+        let (maximize_label, maximize_glyph) = if window.is_maximized() {
+            ("还原", "❐")
+        } else {
+            ("最大化", "□")
+        };
+        tail = tail
+            .child(window_button(
+                "win-min",
+                "最小化",
+                "—",
+                false,
+                cx.listener(|_, _: &ClickEvent, window, _cx| window.minimize_window()),
+            ))
+            .child(window_button(
+                "win-max",
+                maximize_label,
+                maximize_glyph,
+                false,
+                cx.listener(|_, _: &ClickEvent, window, _cx| window.zoom_window()),
+            ))
+            .child(window_button(
+                "win-close",
+                "关闭",
+                "✕",
+                true,
+                cx.listener(|_, _: &ClickEvent, window, _cx| window.remove_window()),
+            ));
 
         bar.child(tail)
     }

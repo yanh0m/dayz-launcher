@@ -2,6 +2,14 @@
 
 ## v0.1.0
 
+### 自绘标题栏：窗口按钮 + 去掉系统窗口装饰
+
+- **顶栏右侧新增三个窗口按钮**（`crates/dayz-ui/src/view.rs`）：最小化「—」、最大化 / 还原「□ / ❐」（按 `window.is_maximized()` 切换图标）、关闭「✕」（悬停变红）；分别调用 `Window::minimize_window()`、`Window::zoom_window()`、`Window::remove_window()`。`top_bar()` 因此改为接收 `window: &Window`，`render()` 的调用同步改为 `self.top_bar(window, cx)`。
+- **顶栏兼作标题栏**：品牌块与页签右侧的空白条加了 `window_control_area(WindowControlArea::Drag)`，Windows 上由 gpui 的 `WM_NCHITTEST` 返回 `HTCAPTION` 完成拖动；同一区域另挂 `on_mouse_down` → `Window::start_window_move()`，供 Linux / macOS 交给合成器拖动（Windows 上该调用是空实现，不冲突）。
+- **去掉系统窗口装饰**（`crates/dayz-launcher/src/main.rs`）：`TitlebarOptions { appears_transparent: true, .. }` 隐藏 Windows / macOS 的系统标题栏，`WindowOptions { window_decorations: Some(WindowDecorations::Client), app_owns_titlebar_drag: true, .. }` 让 X11 / Wayland 也走客户端装饰并声明标题栏拖动由应用负责。
+- 文档：`docs/known-issues.md` 把「PCL2 原生结构重绘后缺少窗口按钮」一条改为「自绘标题栏未在真机验证」，记录 Linux 尚未补边缘缩放与阴影。
+- 未做真机验证：沙盒是无显示器的 Linux 容器且磁盘不足以编译 gpui 依赖树，本轮只做静态检查，交互与观感以 CI / Windows 实机为准。
+
 ### 修复：恢复 CI 的 clippy 门禁
 
 - `crates/dayz-ui/src/view.rs` 的 `join_overlay()` 中删掉未使用的 `installs_found` 绑定（`unused_variables`）和 `footer` 上多余的 `mut`（`unused_mut`）——两者在 `-D warnings` 下都是硬错误，导致 CI 的 Clippy 步骤以 exit 101 失败；行为不变。

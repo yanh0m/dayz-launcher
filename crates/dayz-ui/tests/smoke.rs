@@ -131,3 +131,25 @@ fn pcl2_shell_renders_sidebar_and_home_states(cx: &mut gpui_kit::TestAppContext)
     });
     draw(cx);
 }
+
+#[gpui_kit::test]
+fn window_controls_render_in_the_top_bar(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::test::TestWindowExt;
+
+    let (_view, cx) = build(cx);
+    draw(cx);
+
+    // 系统标题栏已隐藏，顶栏右侧必须有自绘的最小化 / 最大化 / 关闭三个按钮。
+    cx.update(|window, _cx| {
+        for (id, label) in [
+            ("win-min", "最小化"),
+            ("win-max", "最大化"),
+            ("win-close", "关闭"),
+        ] {
+            let button = window
+                .try_find(id)
+                .unwrap_or_else(|| panic!("顶栏缺少窗口按钮 {id}"));
+            assert_eq!(button.label(), Some(label), "{id} 的无障碍标签不对");
+        }
+    });
+}

@@ -26,8 +26,15 @@ fn main() {
                 ))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("DayZ 启动器".into()),
+                    // 隐藏系统标题栏（Windows / macOS），改用界面顶栏自绘的
+                    // 最小化 / 最大化 / 关闭按钮与拖动区。
+                    appears_transparent: true,
                     ..Default::default()
                 }),
+                // X11 / Wayland 上同样去掉系统装饰（Windows / macOS 忽略该字段）。
+                window_decorations: Some(WindowDecorations::Client),
+                // 自绘标题栏由应用自己负责拖动（见 dayz-ui 的 drag_window）。
+                app_owns_titlebar_drag: true,
                 window_min_size: Some(size(px(900.), px(600.))),
                 ..Default::default()
             };
