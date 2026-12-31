@@ -5,7 +5,7 @@
 //! The window translates them here so the UI is Chinese end to end.
 
 use dayz_core::launch::LaunchMethod;
-use dayz_core::mods::{ModPlan, ModSource};
+use dayz_core::mods::ModPlan;
 use dayz_core::server::{Perspective, SortKey};
 
 pub fn method(method: LaunchMethod) -> &'static str {
@@ -47,17 +47,6 @@ pub fn perspective_tag(perspective: Perspective) -> &'static str {
         Perspective::First => "1PP",
         Perspective::Third => "3PP",
         Perspective::Unknown => "—",
-    }
-}
-
-/// Mod source shown in the mod list. The list only contains Steam Workshop
-/// mods, so `创意工坊` is the label users actually see; `!Workshop` copies
-/// render nothing and loose `@mods` are not listed at all.
-pub fn mod_source(source: ModSource) -> &'static str {
-    match source {
-        ModSource::Workshop => "创意工坊",
-        ModSource::GameFolder => "",
-        ModSource::Local => "本地",
     }
 }
 
