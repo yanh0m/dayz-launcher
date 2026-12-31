@@ -1056,28 +1056,37 @@ impl DayzApp {
         }
 
         // ------------------------------------------------------------ footer
+        // 设计稿 v2：模组齐了就是「进入游戏」，还有缺失或过期模组时是
+        // 「更新模组（N）」，由本机 Steam 客户端补齐后自动变成「进入游戏」。
         let to_download = list.to_download();
         let to_update = list.to_update();
-        let can_join = list.is_ready() && installs_found;
-        let can_download = !to_download.is_empty() && !installing;
-        let can_update = !to_update.is_empty() && !installing;
-        let can_meta = !meta_busy && rules_known && !list.is_empty();
-
-        let download_label = if to_download.is_empty() {
-            "下载缺失模组".to_string()
+        let mut pending: Vec<u64> = to_download.clone();
+        pending.extend(to_update.iter().copied());
+        pending.sort_unstable();
+        pending.dedup();
+        let pending_count = pending.len();
+        let update_label = if pending_count > 0 {
+            format!("更新模组（{pending_count}）")
         } else {
-            format!("下载缺失模组（{}）", to_download.len())
-        };
-        let update_label = if to_update.is_empty() {
-            "更新模组".to_string()
-        } else {
-            format!("更新模组（{}）", to_update.len())
+            "进入游戏".to_string()
         };
 
         let join_addr = addr.clone();
-        let mut footer = row().gap_2().flex_none().child(
+        let pending_click = pending.clone();
+        let primary = if pending_count > 0 {
+            Button::new("join-update")
+                .label(update_label)
+                .primary()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                    if installing || pending_click.is_empty() {
+                        return;
+                    }
+                    this.download_server_mods(pending_click.clone());
+                    cx.notify();
+                }))
+        } else {
             Button::new("join-go")
-                .label("加入服务器")
+                .label(update_label)
                 .primary()
                 .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
                     let allowed = this
@@ -1107,53 +1116,29 @@ impl DayzApp {
                     this.join_dialog = None;
                     this.launch(Some(join_addr.clone()), password);
                     cx.notify();
-                })),
-        );
+                }))
+        };
 
-        let to_download_click = to_download.clone();
-        footer = footer.child(
-            Button::new("join-download")
-                .label(download_label)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                    let ids = to_download_click.clone();
-                    if ids.is_empty() {
-                        return;
-                    }
-                    if this.mod_download_busy.is_some() {
-                        return;
-                    }
-                    this.download_server_mods(ids);
-                    cx.notify();
-                })),
-        );
-
-        let to_update_click = to_update.clone();
-        footer = footer.child(
-            Button::new("join-update")
-                .label(update_label)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                    let ids = to_update_click.clone();
-                    if ids.is_empty() {
-                        return;
-                    }
-                    if this.mod_download_busy.is_some() {
-                        return;
-                    }
-                    this.download_server_mods(ids);
-                    cx.notify();
-                })),
-        );
-
-        let _ = (can_join, can_download, can_update, can_meta);
-
-        footer = footer.child(div().flex_1()).child(
-            Button::new("join-cancel")
-                .label("取消")
-                .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
-                    this.join_dialog = None;
-                    cx.notify();
-                })),
-        );
+        let hint_text = if installing {
+            "Steam 正在下载模组，完成后按钮会变成「进入游戏」".to_string()
+        } else if pending_count > 0 {
+            "更新完成后即可进入游戏".to_string()
+        } else {
+            "模组已就绪，可以直接进入游戏".to_string()
+        };
+        let mut footer = row()
+            .gap_2()
+            .flex_none()
+            .child(div().flex_1().child(dim(hint_text)))
+            .child(
+                Button::new("join-cancel")
+                    .label("取消")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                        this.join_dialog = None;
+                        cx.notify();
+                    })),
+            )
+            .child(primary);
 
         let mut secondary = row().gap_2().flex_none().child(
             Button::new("join-rescan")
